@@ -109,7 +109,7 @@ public actor LocalCommandRouter {
 
         // 8. Chained simple commands joined by " then " or ", then ".
         if lower.contains(" then ") {
-            let parts = noPunct.replacingOccurrences(of: #",\s+then\s+"#, with: " then ", options: [.regularExpression, .caseInsensitive])
+            let parts = noPunct.replacingOccurrences(of: #"(?:,|,?\s+and)\s+then\s+"#, with: " then ", options: [.regularExpression, .caseInsensitive])
                 .components(separatedBy: " then ")
             var collected: [ActionCommand] = []
             for p in parts {
@@ -119,7 +119,7 @@ public actor LocalCommandRouter {
                 } else if piece.lowercased().hasPrefix("click ") {
                     let t = cleanTargetNoun(String(piece.dropFirst(6)))
                     collected.append(Int(t).map { .clickLabel(String($0)) } ?? .clickLabel(t))
-                } else if let parsed = ActionCommand.parse(line: piece) {
+                } else if let parsed = ActionCommand.parse(line: piece), !(piece.lowercased().hasPrefix("press ") && piece.split(separator: " ").count > 5) {  // "press command w to close it" is a sentence
                     collected.append(parsed)
                 } else {
                     return nil

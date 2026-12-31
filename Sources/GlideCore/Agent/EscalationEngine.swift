@@ -342,16 +342,22 @@ public actor EscalationEngine {
 
             if allResolved {
                 var failed = false
+                var frontBefore: Int32 = 0
                 for (idx, cmd) in resolvedCommands.enumerated() {
                     if cancelled { break }
                     if idx > 0, needsSnapshot, !practiceMode {  // the line before may have opened something else
                         switch cmd {
                         case .press, .hold, .type:
+                            switch resolvedCommands[idx - 1] {
+                            case .openApp, .focusApp, .openURL: await waitForFront(resolvedCommands[idx - 1], before: frontBefore)
+                            default: break
+                            }
                             snap = await perception.observe(config: config, includeOCR: false, includeImage: false).snapshot
                             lastSnapshot = snap
                         default: break
                         }
                     }
+                    frontBefore = NSWorkspace.shared.frontmostApplication?.processIdentifier ?? 0
                     let effectiveMode = autoApprove ? (mode == .review ? .background : mode) : mode
                     let step = await dispatchCommand(
                         cmd,
@@ -372,6 +378,7 @@ public actor EscalationEngine {
                             pendingCommand: step.command, pendingReason: step.confirmationReason
                         )
                     }
+                    if !step.ok { break }  // what follows was meant for a screen that is not there
                 }
                 failed = steps.contains { !$0.ok }
                 if !(spoken && failed) {

@@ -102,6 +102,8 @@ struct GlideSelfTest {
         expect(await router.route("scroll down") == [.scroll(direction: .down, amount: 6)], "en scroll")
         expect(await router.route("desplázate hacia abajo") == [.scroll(direction: .down, amount: 6)], "es scroll")
         expect(await router.route("向下滚动") == [.scroll(direction: .down, amount: 6)], "zh scroll")
+        for said in ["open TextEdit and then press cmd+w", "open TextEdit, then press cmd+w", "open TextEdit, and then press cmd+w"] { expect(await router.route(said) == [.openApp("TextEdit"), .press("cmd+w")], "two steps: \(said)") }
+        expect(await router.route("scroll down") == [.scroll(direction: .down, amount: 6)], "scroll again")
         expect(await router.route("a little more") == [.scroll(direction: .down, amount: 3)], "relative repeat")
         expect(await router.route("next tab") == [.press("ctrl+tab")], "next tab")
         expect(await router.route("show numbers") == [.showNumbers], "show numbers")

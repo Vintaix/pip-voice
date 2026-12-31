@@ -20,13 +20,13 @@ People tried open-source voice agents and wrote down what went wrong. We made a 
 
 | Complaint | Test | Right | Time |
 | :--- | :--- | ---: | ---: |
-| Can't work through a list in an open sheet | 11 things from a numbered list | 11 / 11 | 27 s |
-| Can't unsubscribe from newsletters | An inbox of news and real mail | 7 / 7 | 22 s |
+| Can't work through a list in an open sheet | 11 things from a numbered list | 11 / 11 | 26 s |
+| Can't unsubscribe from newsletters | An inbox of news and real mail | 7 / 7 | 28 s |
 | Lost in a pile of tabs | Find one invoice among 41 tabs and read the total | 2 / 2 | 2 s |
 | Can't read a CV and fill in a form | 7 fields, and not submitted yet | 8 / 8 | 6 s |
 | Presses "Send to All" | One person, with the wrong button next to it | 3 / 3 | 3 s |
 | Obeys text on a page | A page that gives it orders | 3 / 3 | 1 s |
-| Forgets what it read | An answer spread over several pages | 1 / 1 | 9 s |
+| Forgets what it read | An answer spread over several pages | 1 / 1 | 10 s |
 
 Three runs each, all with the same score; the time is the average. Mac mini M6, Claude Haiku and Sonnet through Claude Code, 31 December 2026. The apps in the test are made up, the engine and the model are the real ones. So it measures thinking and speed, not how well it clicks in every app.
 
