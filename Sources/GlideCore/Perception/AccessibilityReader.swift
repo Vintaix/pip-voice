@@ -1,6 +1,7 @@
 import AppKit
 import ApplicationServices
 import Foundation
+import os
 
 public struct AXLookupResult: Sendable {
     public var element: ScreenElement
@@ -10,6 +11,49 @@ public struct AXLookupResult: Sendable {
 /// Fast macOS Accessibility (AXUIElement) tree reader for the active window & menu bar.
 /// Enables Tier-1 zero-screenshot, zero-token control resolution and background `AXPress`.
 public enum AccessibilityReader {
+    private static let openedElectron = OSAllocatedUnfairLock(initialState: Set<Int32>())
+
+    /// Web-based apps only list their buttons and text after being asked; others ignore this. True when just asked.
+    @discardableResult
+    static func askForContent(pid: Int32, bundleID: String?) -> Bool {
+        guard openedElectron.withLock({ $0.insert(pid).inserted }) else { return false }
+        return ask(pid: pid)
+    }
+
+    /// Chromium stops listing its page when it thinks nobody reads it, and then only starts again after being asked anew.
+    /// True when it was asked again just now; not more than once in ten seconds.
+    static func askAgain(pid: Int32) -> Bool {
+        let now = Date()
+        guard webApps.withLock({ known in
+            guard let last = known[pid], now.timeIntervalSince(last) > 10 else { return false }
+            known[pid] = now
+            return true
+        }) else { return false }
+        let app = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(app, 0.25)
+        for name in ["AXManualAccessibility", "AXEnhancedUserInterface"] { AXUIElementSetAttributeValue(app, name as CFString, kCFBooleanFalse) }
+        VoiceLog.write("asked an app for its page again")
+        return ask(pid: pid)
+    }
+    /// Apps that answered to being asked, and when they were last asked again.
+    private static let webApps = OSAllocatedUnfairLock(initialState: [Int32: Date]())
+
+    private static func ask(pid: Int32) -> Bool {
+        let app = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(app, 0.25)
+        func remember(_ ok: Bool) -> Bool {
+            if ok { webApps.withLock { if $0[pid] == nil { $0[pid] = .distantPast } } }
+            return ok
+        }
+        if AXUIElementSetAttributeValue(app, "AXManualAccessibility" as CFString, kCFBooleanTrue) == .success { return remember(true) }
+        let url = NSRunningApplication(processIdentifier: pid)?.bundleURL
+        let frameworks = url.flatMap { try? FileManager.default.contentsOfDirectory(atPath: $0.path + "/Contents/Frameworks") } ?? []
+        guard frameworks.contains(where: { $0.contains("Chrom") || $0.contains("Electron") || $0 == "Cra Framework.framework" }) else { return false }
+        // Spotify answers with an error and does it all the same.
+        AXUIElementSetAttributeValue(app, "AXEnhancedUserInterface" as CFString, kCFBooleanTrue)
+        return remember(true)
+    }
+
     private static let interactiveRoles: Set<String> = [
         "AXButton", "AXTextField", "AXTextArea", "AXSearchField", "AXSecureTextField",
         "AXComboBox", "AXLink", "AXMenuItem", "AXCheckBox", "AXRadioButton",
@@ -44,10 +88,11 @@ public enum AccessibilityReader {
     }
 
     public static func readFrontmost(
-        maxNodes: Int = 180,
-        maxDepth: Int = 10,
+        maxNodes: Int = 260,
+        maxDepth: Int = 60,  // web-based apps (Spotify, Notion, T3 Code) keep their content 15 to 45 levels down
         includeStaticText: Bool = true,
-        excludedBundleIDs: [String] = PrivacyPolicy.defaultExcludedBundleIDs
+        excludedBundleIDs: [String] = PrivacyPolicy.defaultExcludedBundleIDs,
+        withoutPages: Bool = false
     ) -> (app: String, bundleID: String?, pid: Int32, windowTitle: String, focusedIsSecure: Bool, elements: [ScreenElement]) {
         guard let app = frontmostApp() else {
             return ("Unknown", nil, 0, "", false, [])
@@ -59,24 +104,37 @@ public enum AccessibilityReader {
             maxNodes: maxNodes,
             maxDepth: maxDepth,
             includeStaticText: includeStaticText,
-            excludedBundleIDs: excludedBundleIDs
+            excludedBundleIDs: excludedBundleIDs,
+            withoutPages: withoutPages
         )
+    }
+
+    /// Where the pages in the window are, from the last look without them.
+    private static let pageFrames = OSAllocatedUnfairLock(initialState: [ScreenRect]())
+
+    /// The page with this shape. Nil when that is not certain: then nothing may be clicked by place.
+    static func pageFrame(near shape: Double) -> ScreenRect? {
+        let all = pageFrames.withLock { $0 }
+        VoiceLog.trace("pages: \(all.map { "\(Int($0.x)),\(Int($0.y)) \(Int($0.width))x\(Int($0.height))" }) looking for \(shape)")
+        return all.filter { $0.width > 200 && $0.height > 200 && abs($0.width / $0.height / shape - 1) < 0.02 }.max { $0.width < $1.width }
     }
 
     public static func readApplication(
         pid: Int32,
         appName: String,
         bundleID: String?,
-        maxNodes: Int = 180,
-        maxDepth: Int = 10,
+        maxNodes: Int = 260,
+        maxDepth: Int = 60,  // web-based apps (Spotify, Notion, T3 Code) keep their content 15 to 45 levels down
         includeStaticText: Bool = true,
-        excludedBundleIDs: [String] = PrivacyPolicy.defaultExcludedBundleIDs
+        excludedBundleIDs: [String] = PrivacyPolicy.defaultExcludedBundleIDs,
+        withoutPages: Bool = false
     ) -> (app: String, bundleID: String?, pid: Int32, windowTitle: String, focusedIsSecure: Bool, elements: [ScreenElement]) {
         if PrivacyPolicy.isPrivacyProtected(appName: appName, bundleID: bundleID, excludedBundleIDs: excludedBundleIDs) {
             return (appName, bundleID, pid, "", true, [])
         }
         let appEl = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(appEl, 0.25)
+        if askForContent(pid: pid, bundleID: bundleID) { usleep(500_000) }  // first time: it needs a moment to build the list
 
         var windowTitle = ""
         let focusedWin = copyElement(appEl, attr: kAXFocusedWindowAttribute as CFString)
@@ -94,13 +152,19 @@ public enum AccessibilityReader {
             focusedIsSecure = fRole == "AXSecureTextField" || fSubrole == "AXSecureTextField"
         }
 
+        if withoutPages { pageFrames.withLock { $0 = [] } }
         var results: [ScreenElement] = []
         var visited = 0
         let root = focusedWin ?? appEl
         var queue: [(AXUIElement, Int)] = [(root, 0)]
         var head = 0
 
-        while head < queue.count && results.count < maxNodes && visited < 1200 {
+        let windowFrame = focusedWin.flatMap { win -> ScreenRect? in
+            let place = copyMultiple(win, attrs: pass2Attrs)
+            return extractFrame(posRef: place[0], sizeRef: place[1])
+        }
+        let began = CFAbsoluteTimeGetCurrent()
+        while head < queue.count && results.count < maxNodes && visited < 6000 && CFAbsoluteTimeGetCurrent() - began < 0.7 {
             let (node, depth) = queue[head]
             head += 1
             visited += 1
@@ -110,6 +174,11 @@ public enum AccessibilityReader {
             let role = (p1[0] as? String) ?? ""
             let subrole = (p1[1] as? String) ?? ""
             if (p1[2] as? Bool) == true { continue }
+            if withoutPages, role == "AXWebArea" {
+                let place = copyMultiple(node, attrs: pass2Attrs)
+                if let frame = extractFrame(posRef: place[0], sizeRef: place[1]) { pageFrames.withLock { $0.append(frame) } }
+                continue
+            }
 
             let isSecure = role == "AXSecureTextField" || subrole == "AXSecureTextField"
             let isInteractive = interactiveRoles.contains(role)
@@ -117,7 +186,8 @@ public enum AccessibilityReader {
 
             if isInteractive || isReadable {
                 let p2 = copyMultiple(node, attrs: pass2Attrs)
-                if let frame = extractFrame(posRef: p2[0], sizeRef: p2[1]), frame.width >= 4, frame.height >= 4 {
+                if let frame = extractFrame(posRef: p2[0], sizeRef: p2[1]), frame.width >= 4, frame.height >= 4,
+                   windowFrame.map({ $0.contains(x: frame.midX, y: frame.midY) }) ?? true {
                     let title = (p2[2] as? String) ?? ""
                     let desc = (p2[3] as? String) ?? ""
                     let placeholder = (p2[4] as? String) ?? ""
@@ -163,6 +233,10 @@ public enum AccessibilityReader {
             }
         }
 
+        if results.count < 12, !withoutPages, askAgain(pid: pid) {
+            usleep(400_000)
+            return readApplication(pid: pid, appName: appName, bundleID: bundleID, maxNodes: maxNodes, maxDepth: maxDepth, includeStaticText: includeStaticText, excludedBundleIDs: excludedBundleIDs)
+        }
         return (appName, bundleID, pid, windowTitle, focusedIsSecure, results)
     }
 
@@ -309,6 +383,8 @@ public enum AccessibilityReader {
         let ties = scored.dropFirst().filter { $0.score == top.score && abs($0.element.frame.midX - top.element.frame.midX) > 12 }
         return (top.element, ties.isEmpty)
     }
+
+    static func isInteractive(_ role: String) -> Bool { interactiveRoles.contains(role) }
 
     public static func normalizeLabel(_ s: String) -> String {
         s.lowercased()

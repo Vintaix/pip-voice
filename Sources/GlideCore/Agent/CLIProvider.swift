@@ -21,6 +21,23 @@ public struct CLIProvider: ModelProvider {
         self.model = model
     }
 
+    public func streamLines(_ request: ModelRequest) -> AsyncThrowingStream<String, Error> {
+        if tool == .claude {
+            if request.followUp, let next = WarmClaude.followUpModel(model) {
+                return WarmClaude.steps.lines(system: request.systemPrompt, prompt: request.userPrompt, jpeg: request.jpegImage, model: next)
+            }
+            return WarmClaude.shared.lines(system: request.systemPrompt, prompt: request.userPrompt, jpeg: request.jpegImage, model: model)
+        }
+        return AsyncThrowingStream { out in
+            Task {
+                do {
+                    for line in try await complete(request).text.split(whereSeparator: \.isNewline) { out.yield(String(line)) }
+                    out.finish()
+                } catch { out.finish(throwing: error) }
+            }
+        }
+    }
+
     public func complete(_ request: ModelRequest) async throws -> ModelResponse {
         let start = CFAbsoluteTimeGetCurrent()
         let combined = request.systemPrompt + "\n\n" + request.userPrompt
@@ -28,13 +45,35 @@ public struct CLIProvider: ModelProvider {
 
         switch tool {
         case .claude:
-            var args = ["-p", combined, "--output-format", "text", "--tools", "", "--no-session-persistence"]
-            if !model.isEmpty { args.append(contentsOf: ["--model", model]) }
-            res = MacOSBridge.runProcess("/usr/bin/env", args: ["claude"] + args, timeout: 60)
+            let (system, prompt, jpeg, name) = (request.systemPrompt, request.userPrompt, request.jpegImage, model)
+            let text = try await withCheckedThrowingContinuation { (c: CheckedContinuation<String, Error>) in
+                DispatchQueue.global(qos: .userInitiated).async {
+                    c.resume(with: Result { try WarmClaude.shared.ask(system: system, prompt: prompt, jpeg: jpeg, model: name) })
+                }
+            }
+            res = (0, text, "")
         case .codex:
-            var args = ["exec", "--skip-git-repo-check", combined]
-            if !model.isEmpty { args.append(contentsOf: ["--model", model]) }
-            res = MacOSBridge.runProcess("/usr/bin/env", args: ["codex"] + args, timeout: 60)
+            // Text only: no shell, no apps, no plugins, no personal settings, nothing kept.
+            var args = ["exec", "--skip-git-repo-check", "--ephemeral", "--ignore-user-config", "--ignore-rules", "-s", "read-only", "--effort", "low"]
+            for feature in ["shell_tool", "unified_exec", "apps", "plugins", "browser_use", "image_generation", "multi_agent"] { args += ["--disable", feature] }
+            if !model.isEmpty { args += ["--model", model] }
+            var picture: URL?
+            if let jpeg = request.jpegImage {
+                let file = FileManager.default.temporaryDirectory.appendingPathComponent("pip-\(UUID().uuidString).jpg")
+                try jpeg.write(to: file, options: .atomic)
+                picture = file
+                args += ["--image", file.path]
+            }
+            defer { if let picture { try? FileManager.default.removeItem(at: picture) } }
+            args += ["-C", FileManager.default.temporaryDirectory.path, "-"]
+            let exe = ["/opt/homebrew/bin/codex", "/usr/local/bin/codex", NSHomeDirectory() + "/.local/bin/codex"].first { FileManager.default.isExecutableFile(atPath: $0) }
+            guard let exe else { throw ProviderError.unavailable("Codex was not found on this Mac") }
+            let arguments = args
+            res = await withCheckedContinuation { c in
+                DispatchQueue.global(qos: .userInitiated).async {
+                    c.resume(returning: MacOSBridge.runProcess(exe, args: arguments, timeout: 60, input: combined))
+                }
+            }
         }
 
         guard res.exitCode == 0 else {

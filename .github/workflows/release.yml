@@ -33,7 +33,7 @@ jobs:
       - name: Run self-tests
         run: swift run GlideSelfTest
 
-      - name: Build and package Glide.app
+      - name: Build and package Pip.app
         env:
           GLIDE_VERSION: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || inputs.version }}
           GLIDE_BUILD_NUMBER: ${{ github.run_number }}
@@ -42,9 +42,9 @@ jobs:
       - name: Upload workflow artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: glide-macos-arm64
+          name: pip-macos-arm64
           path: |
-            dist/Glide-*-macos-arm64.zip
+            dist/Pip-*-macos-arm64.zip
             dist/SHA256SUMS
 
       - name: Create GitHub Release
@@ -55,14 +55,13 @@ jobs:
           TAG="${GITHUB_REF_NAME}"
           VERSION="${TAG#v}"
           cat <<'EOF' > /tmp/release-notes.md
-          Precompiled Apple Silicon (`arm64`) build of `Glide.app` (includes `glide` CLI at `Glide.app/Contents/Resources/bin/glide`).
+          Pip for Apple Silicon, macOS 15 or newer. You also need Claude Code, signed in.
 
-          > **Note:** This release is ad-hoc signed (not notarized with an Apple Developer ID yet). Move `Glide.app` to `/Applications`, run `xattr -dr com.apple.quarantine /Applications/Glide.app` (or allow via **System Settings → Privacy & Security → Open Anyway**), and grant permissions. Because ad-hoc signatures change per build, macOS may ask to re-enable Accessibility/Screen Recording permissions after upgrading.
+          Move `Pip.app` to Applications and open it. It is not notarized by Apple, so macOS stops it the first time: allow it under System Settings → Privacy & Security → Open Anyway. After an update macOS may ask for Accessibility and Screen Recording again.
           EOF
           sed -i '' 's/^          //' /tmp/release-notes.md
           gh release create "$TAG" \
-            "dist/Glide-${VERSION}-macos-arm64.zip" \
+            "dist/Pip-${VERSION}-macos-arm64.zip" \
             "dist/SHA256SUMS" \
-            --title "Glide ${TAG}" \
-            --generate-notes \
+            --title "Pip ${TAG}" \
             --notes-file /tmp/release-notes.md

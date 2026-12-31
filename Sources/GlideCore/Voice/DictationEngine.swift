@@ -17,12 +17,13 @@ public enum DictationEngine {
     )
 
     private static let fillers: Set<String> = [
-        "um", "umm", "ummm", "uh", "uhh", "uhm", "er", "erm", "ah", "ahh", "hmm", "hm", "mm", "mmm", "eh", "ehm",
+        "um", "umm", "ummm", "uh", "uhh", "uhm", "erm", "ah", "ahh", "hmm", "hm", "mmm", "eh", "ehm",  // not "er" (Dutch) or "mm" (5 mm)
     ]
 
     private static let intentionalDoubles: Set<String> = [
         "very", "really", "so", "no", "yes", "bye", "ha", "haha", "now", "there", "that", "had", "is",
         "long", "far", "more", "many", "go", "come", "knock", "wait",
+        "dat", "die", "heel", "nous", "vous",
     ]
 
     private static let correctionMarkers: [[String]] = [
@@ -253,7 +254,8 @@ public final class DictationSession {
     public func handle(
         _ raw: String,
         style: DictationStyle,
-        provider: (any ModelProvider)? = nil
+        provider: (any ModelProvider)? = nil,
+        rewrite: (@Sendable (String) async -> String)? = nil
     ) async -> DictationAction {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return .none }
@@ -273,7 +275,8 @@ public final class DictationSession {
             }
         }
 
-        let processed = await DictationEngine.process(trimmed, style: style, provider: provider)
+        var processed = await DictationEngine.process(trimmed, style: rewrite == nil ? style : .clean, provider: provider)
+        if let rewrite, !processed.isEmpty { processed = await rewrite(processed) }
         guard !processed.isEmpty else { return .none }
 
         let toType = typedCounts.isEmpty || processed.hasPrefix("\n") || ",.;:!?".contains(processed.first!)
@@ -287,11 +290,11 @@ public final class DictationSession {
     }
 }
 
-/// Fast (<1 ms) deterministic filter checking whether speech in agent mode is directed at Glide,
+/// Fast (<1 ms) deterministic filter checking whether speech in agent mode is directed at Pip,
 /// whether a partial looks complete enough for early-start, and `"insert that"` phrases.
 public enum SpeechAddressFilter {
-    private static let names: Set<String> = ["glide", "glides"]
-    private static let lead: Set<String> = ["please", "ok", "okay", "so", "and", "now", "then", "hey", "also", "just", "glide"]
+    private static let names: Set<String> = ["jarvis", "pip"]
+    private static let lead: Set<String> = ["please", "ok", "okay", "so", "and", "now", "then", "hey", "also", "just", "jarvis", "pip"]
     private static let verbs: Set<String> = [
         "open", "close", "go", "show", "find", "search", "look", "play", "pause", "stop", "type", "write",
         "send", "click", "scroll", "make", "create", "check", "tell", "read", "start", "run", "set", "turn",
@@ -301,7 +304,8 @@ public enum SpeechAddressFilter {
         "fix", "change", "rename", "install", "update", "refresh", "reload", "select", "press", "hit", "drag",
         "fill", "sign", "log", "buy", "cancel", "undo", "redo", "minimize", "maximize", "navigate", "visit",
         "google", "browse", "watch", "listen", "record", "share", "post", "publish", "schedule", "remind",
-        "note", "plan", "draft", "compose", "attach", "tile", "focus", "hide", "circle", "highlight",
+        "plan", "draft", "rewrite", "rephrase", "reword", "shorten", "expand", "replace", "swap", "correct",
+        "improve", "polish", "proofread", "simplify", "capitalize", "erase", "scratch", "insert", "compose", "attach", "tile", "focus", "hide", "circle", "highlight",
     ]
     private static let asks: [String] = [
         "can you", "could you", "would you", "will you", "i want", "i need", "i d like", "i would like",

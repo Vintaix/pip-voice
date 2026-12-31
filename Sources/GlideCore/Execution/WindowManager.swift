@@ -4,6 +4,28 @@ import Foundation
 
 /// Instant macOS Accessibility window manager (halves, quarters, thirds, center, maximize, next display).
 public enum WindowManager {
+    /// Opens the app when it is not there yet, brings it to the front and waits for its window, so one line is enough.
+    public static func arrange(appName: String?, layout: WindowTile) async -> (ok: Bool, message: String) {
+        guard let name = appName, !name.isEmpty, let path = AppFinder.path(for: name) else { return tile(appName: appName, layout: layout) }
+        let opened = MacOSBridge.openApp(name)
+        guard opened.ok else { return opened }
+        let begin = Date()
+        while Date().timeIntervalSince(begin) < 6 {
+            if let app = NSWorkspace.shared.runningApplications.first(where: { $0.bundleURL?.path == path || ($0.bundleIdentifier != nil && $0.bundleIdentifier == Bundle(path: path)?.bundleIdentifier) }), window(of: app) != nil {
+                return tile(app, layout: layout)
+            }
+            try? await Task.sleep(for: .milliseconds(40))
+        }
+        return (false, "\(name) has no window to move.")
+    }
+
+    private static func window(of app: NSRunningApplication) -> AXUIElement? {
+        let element = AXUIElementCreateApplication(app.processIdentifier)
+        AXUIElementSetMessagingTimeout(element, 0.5)
+        return AccessibilityReader.copyElement(element, attr: kAXFocusedWindowAttribute as CFString)
+            ?? AccessibilityReader.copyElement(element, attr: kAXMainWindowAttribute as CFString)
+    }
+
     public static func tile(appName: String?, layout: WindowTile) -> (ok: Bool, message: String) {
         let app: NSRunningApplication?
         if let name = appName, !name.isEmpty {
@@ -20,10 +42,11 @@ public enum WindowManager {
         guard let targetApp = app else {
             return (false, "App '\(appName ?? "frontmost")' not found.")
         }
+        return tile(targetApp, layout: layout)
+    }
 
-        let appEl = AXUIElementCreateApplication(targetApp.processIdentifier)
-        guard let win = AccessibilityReader.copyElement(appEl, attr: kAXFocusedWindowAttribute as CFString)
-            ?? AccessibilityReader.copyElement(appEl, attr: kAXMainWindowAttribute as CFString) else {
+    private static func tile(_ targetApp: NSRunningApplication, layout: WindowTile) -> (ok: Bool, message: String) {
+        guard let win = window(of: targetApp) else {
             return (false, "No resizable window found for \(targetApp.localizedName ?? "app").")
         }
 

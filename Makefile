@@ -24,10 +24,10 @@ app:
 
 install: app
 	mkdir -p ~/Applications ~/.local/bin
-	rm -rf ~/Applications/Glide.app
-	cp -R dist/Glide.app ~/Applications/Glide.app
-	ln -sf ~/Applications/Glide.app/Contents/Resources/bin/glide ~/.local/bin/glide
-	@echo "Installed ~/Applications/Glide.app and ~/.local/bin/glide"
+	rm -rf ~/Applications/Pip.app
+	cp -R dist/Pip.app ~/Applications/Pip.app
+	ln -sf ~/Applications/Pip.app/Contents/Resources/bin/pip-voice ~/.local/bin/pip-voice
+	@echo "Installed ~/Applications/Pip.app and ~/.local/bin/pip-voice"
 
 doctor:
 	$(SWIFT) run glide doctor

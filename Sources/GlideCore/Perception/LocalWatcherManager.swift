@@ -22,7 +22,7 @@ public struct LocalWatchSpec: Equatable, Sendable {
 }
 
 /// Zero-Token Local Screen Watcher:
-/// - Polls every 1.5s using Glide's `ScreenCapturer` + `FrameDiffer` dHash or local ANE `VisionOCR` ($0 while waiting).
+/// - Polls every 1.5s using Pip's `ScreenCapturer` + `FrameDiffer` dHash or local ANE `VisionOCR` ($0 while waiting).
 /// - Respects `PrivacyPolicy` & `excludedBundleIDs` on every poll.
 /// - Auto-expires safely after 30 minutes or on `"cancel watchers"` / `"stop watching"`.
 /// - Dispatches follow-up commands back through `EscalationEngine` (full `SafetyGate` enforcement).

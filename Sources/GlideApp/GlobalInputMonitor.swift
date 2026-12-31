@@ -7,14 +7,16 @@ import os
 /// - `Esc Esc` (within 0.75s) -> instant emergency kill switch
 /// - `Option + Esc` -> instant emergency kill switch
 /// - Physical mouse movement (`>= 28 pt` while an agent task is actively executing) -> instant kill switch
-/// - `⌃Space` (hold/release) -> zero-wait push-to-talk
-/// - `⌃⌥Space` -> toggle Glide floating pill
+/// - `Fn` (globe) held -> dictation into the focused app; tapped twice -> hands-free until the next press
+/// - Right `⌘` held on its own -> dictation too
 /// Never intercepts or logs typed characters.
 public final class GlobalInputMonitor: @unchecked Sendable {
     public var onEmergencyStop: (@Sendable () -> Void)?
-    public var onToggleOverlay: (@Sendable () -> Void)?
-    public var onPTTStart: (@Sendable () -> Void)?
-    public var onPTTStop: (@Sendable () -> Void)?
+    public var onHoldStart: (@Sendable () -> Void)?
+    /// Asked on every Fn press: false leaves the key to another dictation app.
+    public var mayUseFn: (() -> Bool)?
+    /// `cancelled`: another key was pressed, so it was an ordinary shortcut.
+    public var onHoldStop: (@Sendable (_ cancelled: Bool) -> Void)?
 
     private struct MouseKillState: Sendable {
         var agentWorking = false
@@ -30,7 +32,13 @@ public final class GlobalInputMonitor: @unchecked Sendable {
     private var eventTap: CFMachPort?
     private var runLoopSource: CFRunLoopSource?
     private var lastEscTime: TimeInterval = 0
-    private var pttActive = false
+    private static let rightCommand: Int64 = 54
+    private static let holdDelay: TimeInterval = 0.25
+    private var holdTimer: Timer?
+    private var holding = false
+    private static let fn: Int64 = 63
+    private var fnKey = FnKey()
+    public var isRunning: Bool { eventTap != nil }
 
     public init() {}
 
@@ -47,11 +55,12 @@ public final class GlobalInputMonitor: @unchecked Sendable {
     }
 
     public func start() {
-        guard CGPreflightListenEventAccess() else { return }
+        guard eventTap == nil, CGPreflightListenEventAccess() else { return }
         let mask = (1 << CGEventType.keyDown.rawValue)
             | (1 << CGEventType.keyUp.rawValue)
             | (1 << CGEventType.flagsChanged.rawValue)
             | (1 << CGEventType.mouseMoved.rawValue)
+            | (1 << CGEventType.leftMouseDown.rawValue)
         let refcon = Unmanaged.passUnretained(self).toOpaque()
         guard let tap = CGEvent.tapCreate(
             tap: .cgSessionEventTap,
@@ -75,6 +84,7 @@ public final class GlobalInputMonitor: @unchecked Sendable {
     }
 
     public func stop() {
+        endHold(cancelled: true)
         if let tap = eventTap {
             CGEvent.tapEnable(tap: tap, enable: false)
         }
@@ -86,7 +96,13 @@ public final class GlobalInputMonitor: @unchecked Sendable {
     }
 
     private func handle(type: CGEventType, event: CGEvent) {
-        // Ignore Glide's own synthetic mouse/keyboard events.
+        // macOS switches a slow tap off; switch it on again or the keys stay dead.
+        if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
+            if let eventTap { CGEvent.tapEnable(tap: eventTap, enable: true) }
+            return
+        }
+
+        // Ignore Pip's own synthetic mouse/keyboard events.
         if event.getIntegerValueField(.eventSourceUserData) == InputExecutor.syntheticEventTag {
             return
         }
@@ -123,22 +139,35 @@ public final class GlobalInputMonitor: @unchecked Sendable {
         let isRepeat = event.getIntegerValueField(.keyboardEventAutorepeat) != 0
 
         if type == .flagsChanged {
-            if pttActive && !flags.contains(.maskControl) {
-                pttActive = false
-                onPTTStop?()
+            if keyCode == Self.fn { return fnChanged(down: flags.contains(.maskSecondaryFn), flags: flags, at: Double(event.timestamp) / 1e9) }
+            if fnKey.handsFree || fnKey.held { return }
+            let others = flags.intersection([.maskControl, .maskAlternate, .maskShift])
+            if keyCode == Self.rightCommand, flags.contains(.maskCommand), others.isEmpty {
+                holdTimer?.invalidate()
+                holdTimer = Timer.scheduledTimer(withTimeInterval: Self.holdDelay, repeats: false) { [weak self] _ in
+                    self?.holding = true
+                    self?.onHoldStart?()
+                }
+            } else {
+                endHold(cancelled: keyCode != Self.rightCommand)
             }
             return
         }
-
-        if type == .keyUp {
-            if pttActive && keyCode == 49 {
-                pttActive = false
-                onPTTStop?()
-            }
+        if type == .leftMouseDown {
+            if !fnKey.held, !fnKey.handsFree { endHold(cancelled: true) }  // ⌘-click
             return
         }
 
         guard type == .keyDown, !isRepeat else { return }
+        // Up up down down left right left right B A. Only how far he is gets kept, never the keys. A is another key on AZERTY.
+        let wanted: [Set<Int64>] = [[126], [126], [125], [125], [123], [124], [123], [124], [11], [0, 12]]
+        code = wanted[code].contains(keyCode) ? code + 1 : keyCode == 126 ? min(code, 2) == 2 ? 2 : 1 : 0
+        if code == wanted.count {
+            code = 0
+            onSecretCode?()
+        }
+        // Hands-free he may use the keyboard; only Esc throws the dictation away.
+        if !fnKey.handsFree || keyCode == 53 { endHold(cancelled: true) }
 
         // Option + Esc (53) -> instant emergency stop.
         if keyCode == 53 && flags.contains(.maskAlternate) && flags.intersection([.maskCommand, .maskControl]).isEmpty {
@@ -159,18 +188,37 @@ public final class GlobalInputMonitor: @unchecked Sendable {
             return
         }
 
-        // Control + Option + Space (49) -> toggle Glide overlay.
-        if keyCode == 49 && flags.contains([.maskControl, .maskAlternate]) {
-            onToggleOverlay?()
-            return
-        }
+    }
 
-        // Control + Space (49, without Option/Command) -> zero-wait push-to-talk.
-        if keyCode == 49 && flags.contains(.maskControl) && flags.intersection([.maskAlternate, .maskCommand]).isEmpty {
-            if !pttActive {
-                pttActive = true
-                onPTTStart?()
-            }
+    var onSecretCode: (() -> Void)?
+    private var code = 0
+
+    /// `now` is when the key moved, not when we got to it, so a busy moment does not turn a tap into a hold.
+    private func fnChanged(down: Bool, flags: CGEventFlags, at now: TimeInterval) {
+        let action: FnKey.Action
+        if down {
+            let alone = flags.intersection([.maskCommand, .maskControl, .maskAlternate, .maskShift]).isEmpty
+            guard fnKey.handsFree || (alone && mayUseFn?() ?? true) else { return }
+            action = fnKey.down(at: now, busy: holding)
+        } else {
+            action = fnKey.up(at: now)
         }
+        switch action {
+        case .none: break
+        case .start:
+            holding = true
+            onHoldStart?()
+        case .finish: endHold(cancelled: false)
+        case .cancel: endHold(cancelled: true)
+        }
+    }
+
+    private func endHold(cancelled: Bool) {
+        fnKey.reset()
+        holdTimer?.invalidate()
+        holdTimer = nil
+        guard holding else { return }
+        holding = false
+        onHoldStop?(cancelled)
     }
 }

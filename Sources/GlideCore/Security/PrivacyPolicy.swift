@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 
 /// Canonical OS-layer privacy & self-protection policy shared across ScreenCaptureKit,
@@ -7,6 +8,7 @@ public enum PrivacyPolicy {
     /// Default bundle identifiers excluded from screen capture, AX reads, OCR, and agent interaction.
     public static let defaultExcludedBundleIDs: [String] = [
         "dev.glide.Glide",
+        "io.github.vintaix.pip",
         "com.1password.1password",
         "com.agilebits.onepassword7",
         "com.bitwarden.desktop",
@@ -28,11 +30,14 @@ public enum PrivacyPolicy {
         "com.yubico.yubioath",
     ]
 
-    /// System security dialogs and Glide itself (always hard-blocked regardless of user toggles).
+    /// System security dialogs and Pip itself (always hard-blocked regardless of user toggles).
     public static let systemSecurityOrSelfNames: Set<String> = [
         "glide",
+        "jarvis",
+        "pip",
         "glideapp",
         "dev.glide.glide",
+        "io.github.vintaix.pip",
         "keychain access",
         "securityagent",
         "com.apple.securityagent",
@@ -52,7 +57,7 @@ public enum PrivacyPolicy {
         "authy", "ente auth", "yubico authenticator",
     ]
 
-    /// Returns `true` if `appName` or `bundleID` refers to Glide itself or a macOS security/auth dialog.
+    /// Returns `true` if `appName` or `bundleID` refers to Pip itself or a macOS security/auth dialog.
     public static func isSystemSecurityOrSelf(appName: String = "", bundleID: String? = nil) -> Bool {
         let normName = normalize(appName)
         let normBundle = normalize(bundleID ?? "")
@@ -61,7 +66,7 @@ public enum PrivacyPolicy {
         }
         if !normBundle.isEmpty {
             if systemSecurityOrSelfNames.contains(normBundle) { return true }
-            if normBundle == "dev.glide.glide" || normBundle.hasPrefix("dev.glide.") { return true }
+            if normBundle == "dev.glide.glide" || normBundle.hasPrefix("dev.glide.") || normBundle.hasPrefix("io.github.vintaix.pip") { return true }
             if normBundle.contains("securityagent") || normBundle.contains("localauthentication") { return true }
         }
         return false
@@ -102,6 +107,19 @@ public enum PrivacyPolicy {
             }
         }
         return false
+    }
+
+    /// Whether a notification of this app may be read. It only shows a name, in the language of the Mac, so the protected apps are looked up by theirs.
+    public static func mayRead(notificationOf app: String, excluded: [String]) -> Bool {
+        let name = normalize(app)
+        guard !name.isEmpty, !isPrivacyProtected(appName: app, excludedBundleIDs: excluded) else { return false }
+        return !Set(excluded + defaultExcludedBundleIDs).contains { id in
+            guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: id) else { return false }
+            let info = Bundle(url: url)
+            let names = [FileManager.default.displayName(atPath: url.path), url.deletingPathExtension().lastPathComponent,
+                         info?.localizedInfoDictionary?["CFBundleDisplayName"] as? String, info?.localizedInfoDictionary?["CFBundleName"] as? String, info?.infoDictionary?["CFBundleName"] as? String]
+            return names.compactMap { $0 }.contains { normalize($0.replacingOccurrences(of: ".app", with: "")) == name }
+        }
     }
 
     private static func normalize(_ raw: String) -> String {

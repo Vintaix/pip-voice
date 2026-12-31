@@ -52,6 +52,8 @@ public enum ElementSource: String, Codable, Sendable {
     case visionOCR
     case practice
     case visual
+    /// On the web page in Cra, read from Cra itself. It has no place on the screen.
+    case page
 }
 
 public struct ScreenElement: Codable, Sendable, Equatable, Identifiable {
@@ -143,7 +145,7 @@ public struct ScreenElement: Codable, Sendable, Equatable, Identifiable {
         if isFocused { out += " *focus" }
         if !isEnabled { out += " !disabled" }
         if isSecure { out += " !secure" }
-        out += " (\(Int(frame.midX.rounded())),\(Int(frame.midY.rounded())))"
+        if source != .page { out += " (\(Int(frame.midX.rounded())),\(Int(frame.midY.rounded())))" }
         return out
     }
 }

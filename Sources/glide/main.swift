@@ -1,3 +1,4 @@
+import FluidAudio
 import Foundation
 import GlideCore
 
@@ -25,10 +26,10 @@ struct GlideCLI {
             await dispatcher.setRemoteServer(remote)
             do {
                 try server.start()
-                print("Glide daemon listening on \(cfg.socketPath)")
+                print("Pip daemon listening on \(cfg.socketPath)")
                 if cfg.remoteEnabled || filtered.contains("--remote") {
                     try remote.start(bindHost: cfg.remoteBindHost, port: cfg.remotePort)
-                    print("Glide remote listening on http://\(cfg.remoteBindHost):\(cfg.remotePort)")
+                    print("Pip remote listening on http://\(cfg.remoteBindHost):\(cfg.remotePort)")
                 }
                 signal(SIGINT) { _ in exit(0) }
                 signal(SIGTERM) { _ in exit(0) }
@@ -47,7 +48,7 @@ struct GlideCLI {
             if jsonMode { printJSON(resp.result); return }
             let perms = PermissionManager.check()
             let cfg = await store.loadConfig()
-            print("Glide v0.1.0 — Doctor")
+            print("Pip v0.1.0 — Doctor")
             print("  Hardware profile : \(GlideConfig.hardwareProfileName()) (recommended: \(GlideConfig.recommendedDefaultProvider()))")
             print("  Active provider  : \(cfg.provider) (cloud: \(cfg.allowCloud ? "ON" : "OFF"))")
             print("  Speech-to-text   : \(cfg.sttEngine) / \(cfg.sttModel) (ANE CoreML)")
@@ -63,6 +64,194 @@ struct GlideCLI {
             for v in ["anthropic", "openai", "gemini", "openrouter", "groq"] {
                 print("  \(v.padding(toLength: 16, withPad: " ", startingAt: 0)) : \(KeychainStore.resolveAPIKey(vendor: v) != nil ? "set" : "-")")
             }
+
+        case "claude-check":
+            // Times one answer the way push-to-talk does it: Claude starts while the person talks.
+            WarmClaude.shared.prepare(system: GlidePrompts.plannerSystem, model: "haiku")
+            try? await Task.sleep(for: .seconds(2.5))
+            let picture = filtered.last.flatMap { $0.hasSuffix(".jpg") ? try? Data(contentsOf: URL(fileURLWithPath: $0)) : nil }
+            let cfg = await store.loadConfig()
+            let t0 = CFAbsoluteTimeGetCurrent()
+            do {
+                let r = try await CLIProvider(tool: .claude, model: "haiku").complete(ModelRequest(
+                    systemPrompt: GlidePrompts.plannerSystem,
+                    userPrompt: "USER INSTRUCTIONS: \(cfg.customInstructions)\n\nMIC: open\n\nGOAL: \(filtered.joined(separator: " "))\n\nSCREEN:\nApp: Notes", jpegImage: picture))
+                print(String(format: "%.2f s  %@", CFAbsoluteTimeGetCurrent() - t0, r.text))
+            } catch { print("failed: \(error.localizedDescription)"); exit(1) }
+
+        case "dictate-check":
+            // pip-voice dictate-check <app or site> <spoken text>: shows the style and the rewritten text.
+            guard filtered.count >= 2 else { fputs("Usage: pip-voice dictate-check <app or site> <text>\n", stderr); exit(1) }
+            let cfg = await store.loadConfig(), tone = DictationTone.named(filtered[0]), spec = cfg.provider
+            if tone.rewrites, let name = DictationTone.model(for: spec) {
+                WarmClaude.dictation.prepare(system: tone.systemPrompt(voice: cfg.dictationVoice), model: name)
+                try? await Task.sleep(for: .seconds(2))
+            }
+            let said = DictationEngine.clean(filtered.dropFirst().joined(separator: " ")), begin = Date()
+            let out = await tone.rewrite(said, provider: spec, voice: cfg.dictationVoice)
+            print(String(format: "[%@] %.1f s, %@\n%@", tone.rawValue, Date().timeIntervalSince(begin), out.note, out.text))
+            WarmClaude.dictation.stop()
+
+        case "voice-sample":
+            // glide voice-sample <voice|list> <out.wav> <text>: writes one spoken text to a file and prints how fast it was.
+            guard #available(macOS 15.0, *) else { exit(1) }
+            do {
+                if filtered.first == "list" { print(try await LocalVoice.shared.voices().joined(separator: "\n")); return }
+                guard filtered.count >= 3 else { fputs("Usage: glide voice-sample <voice|list> <out.wav> <text>\n", stderr); exit(1) }
+                let voice = filtered[0]
+                let t0 = CFAbsoluteTimeGetCurrent()
+                try await LocalVoice.shared.warm(voice: voice)
+                let t1 = CFAbsoluteTimeGetCurrent()
+                var samples: [Float] = [], first = 0.0
+                for try await frame in try await LocalVoice.shared.stream(filtered.dropFirst(2).joined(separator: " "), voice: voice) {
+                    if samples.isEmpty { first = CFAbsoluteTimeGetCurrent() - t1 }
+                    samples += frame.samples
+                }
+                let took = CFAbsoluteTimeGetCurrent() - t1
+                try AudioWAV.data(from: samples, sampleRate: LocalVoice.sampleRate).write(to: URL(fileURLWithPath: filtered[1]))
+                print(String(format: "%@: load %.2f s, first sound %.0f ms, %.1f s of speech in %.2f s", voice, t1 - t0, first * 1000, Double(samples.count) / LocalVoice.sampleRate, took))
+            } catch { print("failed: \(error.localizedDescription)"); exit(1) }
+
+        case "hear", "dictate":
+            // glide hear <text>: gives the running app a sentence as if you had said it.
+            let socket = await store.loadConfig().socketPath
+            var said: [String: AnyCodableValue] = ["text": .string(filtered.joined(separator: " ")), "dictated": .bool(sub == "dictate")]
+            if let key = UIKeyManager.readKey(at: UIKeyManager.keyPath(forSocket: socket)) { said["uiKey"] = .string(key) }
+            let resp = DaemonClient.send(DaemonRequest(method: "hear", params: said), socketPath: socket)
+            print(resp?.ok == true ? "ok" : "failed: \(resp?.error ?? "the app is not running")")
+
+        case "look-up":
+            // pip-voice look-up <question>: what Pip would say about mail, calendar or tasks. Only reads.
+            Lookup.prepare()
+            try? await Task.sleep(for: .seconds(7))
+            let asked = Date()
+            print(await Lookup.ask(filtered.joined(separator: " ")) ?? "no answer", String(format: "(%.1f s)", Date().timeIntervalSince(asked)))
+
+        case "airpods":
+            // pip-voice airpods [bring]: who has the AirPods. With bring: get them to this Mac, as opening the microphone does.
+            print(AirPodsSound.shared.status)
+            if filtered.first == "bring" {
+                print(await AirPodsSound.shared.microphoneOpens() ? "ready" : "not here")
+                print(AirPodsSound.shared.status)
+                AirPodsSound.shared.shutdown()
+            }
+
+        case "find-song":
+            // pip-voice find-song <title and artist>: what "play" would start, without playing it.
+            let resp = DaemonClient.send(DaemonRequest(method: "find_song", params: ["text": .string(filtered.joined(separator: " "))]), socketPath: await store.loadConfig().socketPath)
+            if let result = resp?.result { printJSON(result) } else { print(resp?.error ?? "the app is not running") }
+
+        case "welcome-check":
+            // What "daddy is home" would say about T3 Code and TickTick. Fo is only asked with the word fo.
+            print(Homecoming.t3Waiting()?.spoken ?? "T3 Code could not be read")
+            let begin = Date()
+            print(await Homecoming.tasks() ?? "no answer from TickTick", String(format: "(%.0f s)", Date().timeIntervalSince(begin)))
+            if filtered.first == "fo" { print(await Homecoming.fo(account: "") ?? "no answer from Fo", String(format: "(%.0f s)", Date().timeIntervalSince(begin))) }
+
+        case "learn":
+            // pip-voice learn [folder with a page per person]: studies the kept dictations now. The app does this by itself every morning.
+            let people = filtered.first.flatMap { try? FileManager.default.contentsOfDirectory(atPath: $0) } ?? []
+            let names = people.filter { $0.hasSuffix(".md") && $0 != "People.md" }.map { $0.dropLast(3).split(separator: "-").map { $0.prefix(1).uppercased() + $0.dropFirst() }.joined(separator: " ") }
+            // A second folder replaces the real settings and dictations, for trying things out.
+            let home = filtered.count > 1 ? URL(fileURLWithPath: filtered[1]) : nil
+            let memory = home.map { DictationMemory(folder: $0.appendingPathComponent("Dictations")) } ?? .shared
+            let line = await DictationLearner.round(memory: memory, store: home.map { StateStore(baseDirectory: $0) } ?? store, names: names, file: home?.appendingPathComponent("learning.md"))
+            print(line, terminator: "")
+
+        case "dictate-file":
+            // pip-voice dictate-file <recording> [speed]: holds the key while the recording plays, shows the wait after letting go.
+            guard let path = filtered.first else { exit(1) }
+            do {
+                let samples = try AudioConverter().resampleAudioFile(URL(fileURLWithPath: path))
+                let cfg = await store.loadConfig(), cutter = SpeechCutter(), speed = filtered.count > 1 ? Double(filtered[1]) ?? 1 : 1
+                try await DictationSTT.shared.ensureLoaded(cfg.dictationModel)
+                await cutter.begin(model: .ultra, dictation: cfg.dictationModel, commands: false)
+                _ = await cutter.take(.hold)
+                for i in stride(from: 0, to: samples.count, by: 1_600) {
+                    _ = await cutter.take(.sound(Array(samples[i..<min(i + 1_600, samples.count)])))
+                    try? await Task.sleep(for: .seconds(0.1 / speed))
+                }
+                let begin = CFAbsoluteTimeGetCurrent()
+                let events = await cutter.take(.release(keep: true))
+                let wait = CFAbsoluteTimeGetCurrent() - begin
+                for case .dictation(let text, _) in events { print(DictationWords.fix(text, words: cfg.dictationWords)) }
+                fputs(String(format: "%.1f s of speech, text %.2f s after letting go\n", Double(samples.count) / 16_000, wait), stderr)
+            } catch { print("failed: \(error)"); exit(1) }
+
+        case "listen-file":
+            // glide listen-file <recording> [text] [seconds]: plays a recording into the always-on listener at real speed.
+            // With a text: as if Pip is saying that through the loudspeakers, for that many seconds.
+            guard let path = filtered.first else { exit(1) }
+            do {
+                let samples = try AudioConverter().resampleAudioFile(URL(fileURLWithPath: path))
+                let cutter = SpeechCutter()
+                await cutter.begin(model: .ultra)
+                try? await Task.sleep(for: .seconds(2))
+                let until = filtered.count > 2 ? (Double(filtered[2]) ?? 0) : .infinity
+                var talking = filtered.count > 1
+                if talking { _ = await cutter.take(.ownVoice(filtered[1], music: args.contains("--music"))) }
+                let start = CFAbsoluteTimeGetCurrent()
+                var i = 0
+                while i < samples.count {
+                    let part = Array(samples[i..<min(i + 1_600, samples.count)])
+                    i += 1_600
+                    if talking, Double(i) / 16_000 > until {
+                        talking = false
+                        _ = await cutter.take(.ownVoice(nil, music: false))
+                    }
+                    for event in await cutter.take(.sound(part)) {
+                        if case .sentence(let text, _) = event { print(String(format: "%6.2f s  ", Double(i) / 16_000), "sentence:", text) }
+                        else { print(String(format: "%6.2f s  ", Double(i) / 16_000), event) }
+                        if event == .started, talking {  // he falls silent at once
+                            talking = false
+                            _ = await cutter.take(.ownVoice(nil, music: false))
+                        }
+                    }
+                    let ahead = Double(i) / 16_000 - (CFAbsoluteTimeGetCurrent() - start)
+                    if ahead > 0 { try? await Task.sleep(for: .seconds(ahead)) }
+                }
+            } catch { print("failed: \(error.localizedDescription)"); exit(1) }
+
+        case "stt-bench":
+            // pip-voice stt-bench <list> <model> [language]: lines of "sound file<TAB>right text". Prints scores only, never the text.
+            guard filtered.count >= 2, let which = DictationModel(rawValue: filtered[1]), let list = try? String(contentsOfFile: filtered[0], encoding: .utf8) else {
+                fputs("Usage: pip-voice stt-bench <list> <\(DictationModel.allCases.map(\.rawValue).joined(separator: "|"))> [en|nl|fr]\n", stderr); exit(1)
+            }
+            func words(_ s: String) -> [String] {
+                s.lowercased().replacingOccurrences(of: "’", with: "'").split { !$0.isLetter && !$0.isNumber && $0 != "'" }.map(String.init)
+            }
+            func errors(_ a: [String], _ b: [String]) -> Int {
+                var row = Array(0...b.count)
+                for (i, x) in a.enumerated() {
+                    var diagonal = row[0]
+                    row[0] = i + 1
+                    for (j, y) in b.enumerated() { (diagonal, row[j + 1]) = (row[j + 1], min(row[j + 1] + 1, row[j] + 1, diagonal + (x == y ? 0 : 1))) }
+                }
+                return row[b.count]
+            }
+            do {
+                let t0 = CFAbsoluteTimeGetCurrent()
+                try await DictationSTT.shared.ensureLoaded(which)
+                _ = try await DictationSTT.shared.transcribe((0..<16_000).map { sin(Float($0) * 0.05) * 0.1 }, with: which)
+                let ready = CFAbsoluteTimeGetCurrent() - t0
+                var heard: [String] = []  // written next to the list only when STT_BENCH_OUT is set
+                var wrong = 0, total = 0, empty = 0, times: [Double] = []
+                for line in list.split(separator: "\n") {
+                    let parts = line.split(separator: "\t", maxSplits: 1).map(String.init)
+                    guard parts.count == 2 else { continue }
+                    let samples = try AudioConverter().resampleAudioFile(URL(fileURLWithPath: parts[0]))
+                    let result = try await DictationSTT.shared.transcribe(samples, with: which, language: filtered.count > 2 ? filtered[2] : nil)
+                    let right = words(parts[1])
+                    wrong += errors(right, words(result.text))
+                    if result.text.isEmpty { empty += 1 }
+                    heard.append(result.text.replacingOccurrences(of: "\n", with: " "))
+                    total += right.count
+                    times.append(result.latencyMs)
+                }
+                if let out = ProcessInfo.processInfo.environment["STT_BENCH_OUT"] { try heard.joined(separator: "\n").write(toFile: out, atomically: true, encoding: .utf8) }
+                times.sort()
+                print(String(format: "%@: %.2f %% of words wrong (%d of %d), median %.0f ms, slowest %.0f ms, %d empty, ready in %.1f s", which.rawValue, 100 * Double(wrong) / Double(max(1, total)), wrong, total, times[times.count / 2], times.last ?? 0, empty, ready))
+            } catch { print("failed: \(error)"); exit(1) }
 
         case "stt-setup":
             let modelName = filtered.first ?? "ultra"
@@ -204,6 +393,9 @@ struct GlideCLI {
             if jsonMode { printJSON(res); return }
             print(res.message)
 
+        case "tabs":
+            // glide tabs [bundle id of a browser]
+            print(Browsing.tabs(of: args.dropFirst().first)?.joined(separator: "\n") ?? "No tabs could be read.")
         case "undo", "rewind":
             let cfg = await store.loadConfig()
             if let resp = DaemonClient.send(DaemonRequest(method: "undo"), socketPath: cfg.socketPath),
@@ -228,7 +420,7 @@ struct GlideCLI {
                 print(summary)
                 return
             }
-            print("Hint: start GlideApp (`open /Applications/Glide.app`) or `glide serve` to run background watchers.")
+            print("Hint: start GlideApp (`open /Applications/Pip.app`) or `glide serve` to run background watchers.")
 
         case "voice-setup":
             let feature = (filtered.first ?? "").lowercased()
@@ -463,7 +655,7 @@ struct GlideCLI {
                 running = srv["running"]?.boolValue ?? false
                 clients = srv["connectedClients"]?.intValue ?? 0
             }
-            print("Glide Remote (Tailscale / iPhone)")
+            print("Pip Remote (Tailscale / iPhone)")
             print("  Enabled          : \(cfg.remoteEnabled ? "yes" : "no")")
             print("  Listener running : \(running ? "yes (\(clients) client(s))" : "no (start GlideApp or `glide serve --remote`)")")
             print("  Bind address     : \(cfg.remoteBindHost):\(cfg.remotePort) (allowed: \(RemoteAuth.isAllowedBindHost(cfg.remoteBindHost) ? "OK" : "BLOCKED"))")
@@ -575,6 +767,9 @@ struct GlideCLI {
           memory [list|forget|clear] Inspect or clear learned route & lesson memory
           replay                    Print six-clock timing & token telemetry table
           doctor                    Check macOS permissions, daemon, Ollama, STT, and API keys
+          learn [people folder]     Learn new words from the kept dictations (runs every night)
+          dictate-file <sound>      Dictate a recording as if the key was held
+          stt-bench <list> <model>  Score a dictation model on recordings with known text
           stt-setup [model]         Download & compile FluidAudio ANE model (ultra, phonon2, redux, v2, v3, ja, 110m)
           voice-setup <feature>     Download & enable opt-in voice upgrades (silero, aec, smart-turn, voice-id)
           transcribe <file>         Transcribe a local audio file on the Apple Neural Engine

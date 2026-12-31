@@ -2,6 +2,7 @@ import AVFoundation
 import ApplicationServices
 import CoreGraphics
 import Foundation
+import ScreenCaptureKit
 import Speech
 
 public struct PermissionStatus: Codable, Sendable {
@@ -41,6 +42,8 @@ public enum PermissionManager {
 
     public static func requestScreenRecording() {
         _ = CGRequestScreenCaptureAccess()
+        // A real attempt also adds the app to the Screen Recording list.
+        Task { _ = try? await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true) }
     }
 
     public static func requestInputMonitoring() {

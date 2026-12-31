@@ -25,7 +25,7 @@ public actor SafetyGate {
     private var lastPendingSessionKey: String?
     private var lastPendingAllowsSessionRemember = false
 
-    /// Hard-blocked credential theft & Glide self-tampering patterns (never bypassable, even in `.drive` mode).
+    /// Hard-blocked credential theft & Pip self-tampering patterns (never bypassable, even in `.drive` mode).
     private static let hardBlockedCredentialPatterns: [String] = [
         "security find-generic-password",
         "security find-internet-password",
@@ -50,7 +50,10 @@ public actor SafetyGate {
         "dev.glide.glide",
         "defaults write dev.glide",
         "defaults delete dev.glide",
+        "io.github.vintaix.pip",
         "glide/config.json",
+        "jarvis/config.json",
+        "pip/config.json",
         "dev.glide/ui.key",
         "allowcloud",
         "excludedbundleids",
@@ -63,7 +66,7 @@ public actor SafetyGate {
 
     private static let browserApps: Set<String> = [
         "safari", "google chrome", "chrome", "chromium", "brave browser", "brave", "arc",
-        "firefox", "microsoft edge", "edge", "orion", "vivaldi", "opera", "zen",
+        "firefox", "microsoft edge", "edge", "orion", "vivaldi", "opera", "zen", "cra",
     ]
 
     private static let blockedBrowserInputPrefixes: [String] = [
@@ -101,7 +104,7 @@ public actor SafetyGate {
             ("pay",
              "buy|buying|purchase|purchasing|pay|paying|pay now|payments?|checkout|check out|place (?:an |the |your )?orders?|order now|transfer|wire|cancel (?:my |the |your )?(?:subscription|membership|plan|account|order)|authori[sz]e|subscribe|donate|donation|book now|book and pay|confirm and (?:book|pay|buy)|confirm (?:the |your )?(?:payment|purchase|order|booking)|reserve now"
              + "|αγορα|αγορασε|αγοραστε|πληρωμη|πληρωσε|πληρωστε|ολοκληρωση (?:της )?παραγγελιας|εμβασμα|συνδρομη|δωρεα|κρατηση|κλεισε τωρα"
-             + "|kaufen|jetzt kaufen|bezahlen|zahlen|zahlungspflichtig bestellen|bestellen|abonnieren|spenden|buchen|jetzt buchen|uberweisen"
+             + "|betalen|betaal|nu betalen|kopen|koop nu|nu kopen|afrekenen|bestelling plaatsen|abonneren|kaufen|jetzt kaufen|bezahlen|zahlen|zahlungspflichtig bestellen|bestellen|abonnieren|spenden|buchen|jetzt buchen|uberweisen"
              + "|acheter|payer|commander|valider (?:la |ma )?commande|abonner|s'abonner|faire un don|reserver"
              + "|comprar|pagar|suscribirse|suscribir|donar|reservar|finalizar (?:la )?compra|realizar (?:el )?pedido"
              + "|acquista|paga|pagare|abbonati|dona|prenota|ordina"
@@ -118,7 +121,7 @@ public actor SafetyGate {
              "delete|deleting|deletion|remove|removing|erase|erasing|wipe|trash|empty (?:the )?trash|permanently|drop table|format|overwrite|revoke"
              + "|διαγραφη|διαγραψε|διαγραψτε|αφαιρεση|αφαιρεσε|οριστικα"
              + "|loschen|entfernen|endgultig|supprimer|effacer|eliminar|borrar|suprimir|elimina|cancella|rimuovi|excluir|apagar|remover"
-             + "|verwijderen|wissen|usun|skasuj|sil|kaldir|удалить|стереть|видалити|حذف|احذف|ازالة|हटाए|मिटाए|डिलीट",
+             + "|verwijderen|verwijder|prullenmand|wissen|usun|skasuj|sil|kaldir|удалить|стереть|видалити|حذف|احذف|ازالة|हटाए|मिटाए|डिलीट",
              "删除|刪除|削除|삭제"),
             ("secret",
              "passwords?|passcodes?|passphrases?|credentials?|(?:api|secret|private) keys?|sign in|signing in|log in|login|sign out|log out"
@@ -135,10 +138,10 @@ public actor SafetyGate {
              + "|εγκατασταση|απεγκατασταση|installieren|installer|instalar|installa|installeren|zainstaluj|yukle|установить|встановити|تثبيت|इंस्टॉल",
              "安装|安裝|インストール|설치"),
             ("send",
-             "send|sending|submit|submitting|reply|replies|forward|post|posting|tweet|resend|unsubscribe|confirm"
+             "send|sending|submit|submitting|reply|replies|forward|post|posting|comment|tweet|resend|unsubscribe|confirm|apply now|accept(?! all\\b| (?:all )?cookies)"
              + "|στειλε|στειλτε|αποστολη|αποστολης|υποβολη|υποβαλε|απαντησε|προωθηση|επιβεβαιωση"
              + "|senden|absenden|abschicken|bestatigen|antworten|weiterleiten|envoyer|soumettre|confirmer|repondre|transferer|enviar|confirmar|responder|reenviar"
-             + "|invia|inviare|conferma|rispondi|inoltra|encaminhar|verzenden|versturen|verstuur|bevestigen|beantwoorden|doorsturen|wyslij|potwierdz|odpowiedz|przeslij"
+             + "|invia|inviare|conferma|rispondi|inoltra|encaminhar|verzenden|verzend|versturen|bevestig|verstuur|stuur|plaatsen|indienen|reageren|solliciteren|solliciteer|bevestigen|beantwoorden|doorsturen|wyslij|potwierdz|odpowiedz|przeslij"
              + "|gonder|onayla|yanitla|ilet|отправить|подтвердить|ответить|переслать|надіслати|відправити|підтвердити|відповісти|переслати"
              + "|ارسال|ارسل|تاكيد|رد|भेजे|भेजो|पुष्टि करे|जवाब दे",
              "发送|發送|提交|确认|確認|送信|返信|전송|보내기|제출|확인"),
@@ -165,10 +168,40 @@ public actor SafetyGate {
     ]
 
     private static let sensitiveAppKeywords: [String] = [
-        "safari", "chrome", "chromium", "firefox", "arc", "brave", "edge", "opera", "vivaldi", "zen", "orion",
+        "safari", "chrome", "chromium", "firefox", "arc", "brave", "edge", "opera", "vivaldi", "zen", "orion", "dk.kildahl.cra",
         "mail", "mimestream", "spark", "thunderbird", "outlook", "superhuman", "airmail",
-        "messages", "slack", "discord", "telegram", "whatsapp", "signal", "teams", "zoom", "messenger",
+        "messages", "slack", "discord", "telegram", "whatsapp", "signal", "teams", "zoom", "messenger", "beeper", "linkedin",
     ]
+
+    /// Here Shift+Return only starts a new line. Elsewhere it can be the same as Return.
+    private static let chatApps = ["messages", "slack", "discord", "telegram", "whatsapp", "signal", "teams", "messenger", "beeper"]
+    /// Here Backspace outside a text field throws away what is selected.
+    private static let listApps = ["mail", "mimestream", "spark", "thunderbird", "outlook", "superhuman", "photos", "calendar", "fantastical", "reminders", "things", "ticktick", "todoist", "omnifocus", "contacts"]
+    private static let textRoles: Set<String> = ["AXTextField", "AXTextArea", "AXComboBox", "AXSearchField"]
+
+    /// Keys that send, press or delete, depending on where the keyboard is.
+    static func actsOnFocus(_ chord: String) -> Bool { isReturn(AppShortcuts.parts(chord)) || !AppShortcuts.parts(chord).isDisjoint(with: ["space", "backspace"]) }
+    /// Ctrl+M and Ctrl+J are Return under another name.
+    private static func isReturn(_ keys: Set<String>) -> Bool { keys.contains("return") || keys == ["ctrl", "m"] || keys == ["ctrl", "j"] }
+    private static func isOne(of names: [String], _ snapshot: ScreenSnapshot?) -> Bool {
+        let haystack = "\(snapshot?.appName ?? "") \(snapshot?.bundleIdentifier ?? "")".lowercased()
+        return names.contains { haystack.contains($0) }
+    }
+
+    /// The word in a link that does something when it opens. A headline such as /how-to-delete-a-page is only for reading.
+    static func riskyLink(_ url: URL) -> String? {
+        func word(in part: String) -> String? {
+            let words = part.lowercased().split(whereSeparator: { !$0.isLetter }).map(String.init)
+            guard words.count <= 3 else { return nil }
+            if words.joined(separator: " ").contains("opt out") { return "opt out" }
+            return words.first { ["unsubscribe", "optout", "delete", "deactivate", "confirm", "uitschrijven", "abmelden", "desabonner"].contains($0) }
+        }
+        for part in url.pathComponents { if let hit = word(in: part) { return hit } }
+        for item in URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? [] where !["q", "query", "search", "s", "p"].contains(item.name.lowercased()) {
+            if let hit = word(in: item.name) ?? word(in: item.value ?? "") { return hit }
+        }
+        return nil
+    }
 
     private static let safeReturnAppKeywords: [String] = [
         "terminal", "iterm", "warp", "alacritty", "kitty", "ghostty", "wezterm", "hyper",
@@ -258,6 +291,7 @@ public actor SafetyGate {
         repeatedBatchCount = 0
         lastPendingSessionKey = nil
         lastPendingAllowsSessionRemember = false
+        (mayUnsubscribe, justUnsubscribed, tabbed, inField) = (false, false, false, false)
     }
 
     public func resetSession() {
@@ -356,6 +390,10 @@ public actor SafetyGate {
         return false
     }
 
+    private static func riskyWord(inLink link: String) -> (category: String, word: String)? {
+        matchedRiskyWord((link.removingPercentEncoding ?? link).replacingOccurrences(of: #"[-_+/?&=:.]"#, with: " ", options: .regularExpression))
+    }
+
     private static func isValidAppTarget(_ raw: String) -> Bool {
         if raw.contains("\0") { return false }
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -414,6 +452,23 @@ public actor SafetyGate {
         return false
     }
 
+    /// He asked for the same thing many times over ("unsubscribe from all newsletters") and said yes to the first one.
+    /// Only for unsubscribing, and for the page that then asks to confirm it. Never for sending, paying or deleting.
+    private var mayUnsubscribe = false, justUnsubscribed = false
+    /// The Tab key moved the keyboard somewhere, maybe onto a button.
+    private var tabbed = false
+    /// The last click went into a text field, so the keyboard is there although the picture is older.
+    private var inField = false
+    public func allowUnsubscribing() { (mayUnsubscribe, justUnsubscribed) = (true, true) }
+
+    private func alreadyAllowed(_ label: String, _ hit: (category: String, word: String)) -> Bool {
+        guard mayUnsubscribe, hit.category == "send", label.split(separator: " ").count <= 5 else { return false }
+        if hit.word == "unsubscribe" { justUnsubscribed = true; return true }
+        guard hit.word == "confirm", justUnsubscribed else { return false }
+        justUnsubscribed = false
+        return true
+    }
+
     public func evaluate(
         command: ActionCommand,
         mode: DelegationMode,
@@ -425,7 +480,7 @@ public actor SafetyGate {
 
         // Non-input commands are always allowed.
         switch command {
-        case .wait, .showNumbers, .hideNumbers, .guide, .say, .needVision, .ask, .done:
+        case .wait, .read, .note, .showNumbers, .hideNumbers, .guide, .say, .needVision, .ask, .done:
             return .allow
         default:
             break
@@ -441,7 +496,7 @@ public actor SafetyGate {
             return .allow
         }
 
-        // Hard-block UI interactions targeting Glide itself, macOS SecurityAgent/auth dialogs, or Privacy Shield apps.
+        // Hard-block UI interactions targeting Pip itself, macOS SecurityAgent/auth dialogs, or Privacy Shield apps.
         if let snap = snapshot {
             let isUIAction: Bool
             switch command {
@@ -452,7 +507,7 @@ public actor SafetyGate {
             }
             if isUIAction {
                 if PrivacyPolicy.isSystemSecurityOrSelf(appName: snap.appName, bundleID: snap.bundleIdentifier) {
-                    return .deny(reason: "Blocked interacting with Glide or macOS security dialog (\(snap.appName)).")
+                    return .deny(reason: "Blocked interacting with Pip or macOS security dialog (\(snap.appName)).")
                 }
                 if PrivacyPolicy.isPrivacyProtected(
                     appName: snap.appName,
@@ -471,6 +526,9 @@ public actor SafetyGate {
         if case .focusApp(let rawTarget) = command {
             return evaluateAppLaunch(rawTarget, command: command, snapshot: snapshot, excludedBundleIDs: excludedBundleIDs)
         }
+        if case .tile(let rawTarget?, _) = command, !rawTarget.isEmpty {  // opens the app when needed
+            return evaluateAppLaunch(rawTarget, command: command, snapshot: snapshot, excludedBundleIDs: excludedBundleIDs)
+        }
 
         // Validate openURL (hard-block secrets raw/percent-decoded, unsafe schemes, control chars, userinfo; check web-taint exfil).
         if case .openURL(let rawURL) = command {
@@ -481,15 +539,22 @@ public actor SafetyGate {
             if SecretScrubber.containsSecretRawOrDecoded(trimmed) || Self.matchesHardBlockedCredential(trimmed) {
                 return .deny(reason: "Blocked outbound URL containing a detected secret or credential pattern.")
             }
-            let normalizedStr = trimmed.contains("://") ? trimmed : "https://\(trimmed)"
+            let normalizedStr = MacOSBridge.withScheme(trimmed)
             let compactLow = Self.stripASCIIWhitespaceAndControlLower(trimmed)
             if Self.blockedBrowserInputPrefixes.contains(where: { compactLow.hasPrefix($0) }) {
                 return .deny(reason: "Blocked unsafe URL scheme.")
             }
             guard let url = URL(string: normalizedStr),
                   let scheme = url.scheme?.lowercased(),
-                  Self.allowedURLSchemes.contains(scheme) else {
+                  Self.allowedURLSchemes.contains(scheme) || MacOSBridge.appLinks.contains(scheme) else {
                 return .deny(reason: "Blocked invalid or disallowed URL scheme.")
+            }
+            // shortcuts://run-shortcut?name=Send… does what the shortcut command does.
+            if scheme != "http", scheme != "https", let hit = Self.riskyWord(inLink: trimmed) {
+                return .confirm(reason: "This link matches '\(hit.word)' (\(hit.category)).", riskLevel: .high)
+            }
+            if scheme == "http" || scheme == "https", let word = Self.riskyLink(url), !alreadyAllowed(word, ("send", word)) {
+                return .confirm(reason: "Opening this link at \(url.host ?? "a site") may \(word) something.", riskLevel: .high)
             }
             if (scheme == "http" || scheme == "https"), (url.user != nil || url.password != nil || (url.host ?? "").isEmpty) {
                 return .deny(reason: "Blocked HTTP(S) URL with empty host or embedded credentials.")
@@ -517,13 +582,17 @@ public actor SafetyGate {
             }
         }
 
+        if case .raycast(let link) = command, let hit = Self.riskyWord(inLink: link) {
+            return .confirm(reason: "This Raycast command matches '\(hit.word)' (\(hit.category)).", riskLevel: .high)
+        }
+
         // Hard-block typing into password/secure fields, credential theft, unsafe browser schemes; flag destructive shell & secrets.
         if case .type(let text) = command {
             if snapshot?.focusedIsSecure == true {
                 return .deny(reason: "Refused to type into a password/secure field. Please enter it yourself.")
             }
             if Self.matchesHardBlockedCredential(text) {
-                return .deny(reason: "Blocked credential theft or Glide settings tampering payload.")
+                return .deny(reason: "Blocked credential theft or Pip settings tampering payload.")
             }
             if Self.isBrowserApp(snapshot) {
                 let compactLow = Self.stripASCIIWhitespaceAndControlLower(text)
@@ -566,7 +635,7 @@ public actor SafetyGate {
                     allowSessionRemember: false
                 )
             }
-            if (text.contains("\n") || text.contains("\r")) && Self.shouldGateReturn(snapshot: snapshot) {
+            if (text.contains("\n") || text.contains("\r") || text.contains("\t ")) && Self.shouldGateReturn(snapshot: snapshot) {
                 return confirmOrAllow(
                     category: "newline_submit",
                     reason: "Typed text contains a line break in \(snapshot?.appName ?? "this app") and may submit/send.",
@@ -592,10 +661,10 @@ public actor SafetyGate {
             break
         }
 
-        // Reject clicks onto Glide's own overlay; classify raw clickPoint against smallest element or sensitive app.
+        // Reject clicks onto Pip's own overlay; classify raw clickPoint against smallest element or sensitive app.
         if case .clickPoint(let x, let y, _, let button) = command {
             if selfOverlayFrames.contains(where: { $0.contains(x: x, y: y) }) {
-                return .deny(reason: "Rejected self-click on Glide overlay.")
+                return .deny(reason: "Rejected self-click on Pip overlay.")
             }
             if button != "right" {
                 if let el = Self.smallestElement(atX: x, y: y, in: snapshot) {
@@ -604,6 +673,9 @@ public actor SafetyGate {
                     }
                     if let hit = Self.matchedRiskyWord(el.label) {
                         return .confirm(reason: "Clicking \"\(el.label)\" matches sensitive action '\(hit.word)' (\(hit.category)).", riskLevel: .high)
+                    }
+                    if el.role == "AXButton", el.label.trimmingCharacters(in: .whitespaces).isEmpty, Self.isSensitiveSurface(snapshot) {
+                        return .confirm(reason: "Clicking a button without a name in \(snapshot?.appName ?? "this app").", riskLevel: .medium)
                     }
                 } else if Self.isSensitiveSurface(snapshot) {
                     let app = snapshot?.appName ?? "an unknown window"
@@ -614,39 +686,73 @@ public actor SafetyGate {
 
         if case .clickIndex(let idx, _) = command, let el = snapshot?.element(atIndex: idx) {
             if selfOverlayFrames.contains(where: { $0.contains(x: el.frame.midX, y: el.frame.midY) }) {
-                return .deny(reason: "Rejected self-click on Glide overlay.")
+                return .deny(reason: "Rejected self-click on Pip overlay.")
             }
             if el.isSecure {
                 return .confirm(reason: "Clicking a password/secure field (\(el.label)).", riskLevel: .high)
             }
-            if let hit = Self.matchedRiskyWord(el.label) {
+            // A tab only shows something: "Buy again", "Sent", "Payments". A web page can call any button a tab, so there the name has to be one of those.
+            let shows = el.role == "AXTab" && ((el.source != .page && !Self.isBrowserApp(snapshot))
+                || el.label.trimmingCharacters(in: .whitespaces).range(of: #"^(buy again|sent|scheduled|payments?|orders|replies|posts|comments|passwords?)(\s*[(\[]?\d[\d.,]*\+?[)\]]?)?$"#, options: [.regularExpression, .caseInsensitive]) != nil)
+            if !shows, let hit = Self.matchedRiskyWord(el.label), !alreadyAllowed(el.label, hit) {
                 return .confirm(reason: "Clicking \"\(el.label)\" matches sensitive action '\(hit.word)' (\(hit.category)).", riskLevel: .high)
             }
+            if el.role == "AXButton", el.label.trimmingCharacters(in: .whitespaces).isEmpty, Self.isSensitiveSurface(snapshot) {
+                return .confirm(reason: "Clicking a button without a name in \(snapshot?.appName ?? "this app").", riskLevel: .medium)
+            }
         }
-        if case .clickLabel(let label) = command, let hit = Self.matchedRiskyWord(label) {
+        if case .clickLabel(let label) = command, let hit = Self.matchedRiskyWord(label), !alreadyAllowed(label, hit) {
             return .confirm(reason: "Clicking \"\(label)\" matches sensitive action '\(hit.word)' (\(hit.category)).", riskLevel: .high)
+        }
+        if case .shortcut(let name, _) = command, let hit = Self.matchedRiskyWord(name) {
+            return .confirm(reason: "Shortcut \"\(name)\" matches '\(hit.word)' (\(hit.category)).", riskLevel: .high)
         }
         if case .menu(let path) = command, let last = path.last, let hit = Self.matchedRiskyWord(last) {
             return .confirm(reason: "Menu item \"\(path.joined(separator: " > "))\" matches '\(hit.word)' (\(hit.category)).", riskLevel: .high)
         }
 
         // Risky keyboard shortcuts & bare Return gating.
-        if case .press(let chord) = command {
+        // Holding a key presses it too, and every key has more than one name.
+        let pressed: String? = switch command { case .press(let chord): chord; case .hold(let key, _): key; default: nil }
+        switch command {
+        case .clickIndex(let index, _): (tabbed, inField) = (false, snapshot?.element(atIndex: index).map { Self.textRoles.contains($0.role) } ?? false)
+        case .clickLabel(let label): inField = snapshot?.elements.contains { Self.textRoles.contains($0.role) && $0.label.caseInsensitiveCompare(label) == .orderedSame } ?? false
+        case .clickPoint(let x, let y, _, _): inField = Self.smallestElement(atX: x, y: y, in: snapshot).map { Self.textRoles.contains($0.role) } ?? false
+        case .openApp, .focusApp, .openURL, .tab, .menu: inField = false
+        default: break
+        }
+        if let chord = pressed {
+            let keys = AppShortcuts.parts(chord)
             let norm = chord.lowercased().replacingOccurrences(of: " ", with: "")
-            let highRiskChords = ["cmd+q", "command+q", "cmd+backspace", "cmd+shift+backspace", "cmd+opt+esc"]
-            if highRiskChords.contains(norm) {
-                return .confirm(reason: "Shortcut \(chord) can quit or delete data.", riskLevel: .high)
+            defer { if keys.contains("tab") { (tabbed, inField) = (true, false) } }
+            if keys.contains("cmd"), !keys.isDisjoint(with: ["q", "backspace"]) || keys.isSuperset(of: ["opt", "esc"]) || keys.isSuperset(of: ["opt", "escape"]) {
+                return .confirm(reason: "This can quit the app or delete something.", riskLevel: .high)
             }
-            let closeChords = ["cmd+w", "command+w", "alt+f4"]
-            if closeChords.contains(norm) {
-                return .confirm(reason: "Shortcut \(chord) closes a window or tab.", riskLevel: .medium)
+            if let does = AppShortcuts.title(of: norm, in: snapshot?.bundleIdentifier), let hit = Self.matchedRiskyWord(does) {
+                return .confirm(reason: "This is \"\(does)\" in \(snapshot?.appName ?? "this app").", riskLevel: .high)
             }
-            let sendChords = ["cmd+return", "cmd+enter", "ctrl+return", "ctrl+enter"]
-            if sendChords.contains(norm) {
-                return .confirm(reason: "Shortcut \(chord) may send a message or submit a form.", riskLevel: .medium)
+            if keys.isSuperset(of: ["cmd", "w"]) || keys == ["opt", "f4"] {
+                return .confirm(reason: "This closes a window or tab.", riskLevel: .medium)
             }
-            let bareReturn = ["return", "enter", "kp_enter", "linefeed"]
-            if bareReturn.contains(norm) && Self.shouldGateReturn(snapshot: snapshot) {
+            if keys.contains("return"), !keys.isDisjoint(with: ["cmd", "ctrl"]) {
+                return .confirm(reason: "This may send a message or a form.", riskLevel: .medium)
+            }
+            // The space bar presses the button that has the keyboard.
+            if keys.subtracting(["fn", "shift"]) == ["space"] {
+                let focused = snapshot?.elements.first { $0.isFocused && ["AXButton", "AXLink", "AXCheckBox", "AXMenuItem"].contains($0.role) }
+                if let focused, let hit = Self.matchedRiskyWord(focused.label) {
+                    return .confirm(reason: "This presses \"\(focused.label)\" (\(hit.category)).", riskLevel: .high)
+                }
+                if focused?.label.isEmpty ?? tabbed, Self.isSensitiveSurface(snapshot) {
+                    return .confirm(reason: "The space bar may press a button in \(snapshot?.appName ?? "this app").", riskLevel: .medium)
+                }
+            }
+            if keys.subtracting(["fn", "shift"]) == ["backspace"], !inField, Self.isOne(of: Self.listApps, snapshot),
+               !(snapshot?.elements.contains { $0.isFocused && Self.textRoles.contains($0.role) } ?? false) {
+                return .confirm(reason: "This may delete what is selected in \(snapshot?.appName ?? "this app").", riskLevel: .high)
+            }
+            let isReturn = Self.isReturn(keys) && !(keys.contains("shift") && Self.isOne(of: Self.chatApps, snapshot))
+            if isReturn && Self.shouldGateReturn(snapshot: snapshot) {
                 let app = snapshot?.appName ?? "this app"
                 return confirmOrAllow(
                     category: "bare_return",
@@ -669,7 +775,7 @@ public actor SafetyGate {
                     )
                 }
                 if let snap = snapshot, Self.isTerminalOrScriptingApp(snap.appName),
-                   (norm == "cmd+v" || norm == "command+v" || norm == "ctrl+m" || norm == "ctrl+j" || bareReturn.contains(norm)) {
+                   (norm == "cmd+v" || norm == "command+v" || isReturn) {
                     return confirmOrAllow(
                         category: "web_tainted_terminal_key",
                         reason: "Pasting or executing inside \(snap.appName) during a web-tainted session requires confirmation.",
@@ -727,7 +833,7 @@ public actor SafetyGate {
         let appBase = URL(fileURLWithPath: trimmed.lowercased()).deletingPathExtension().lastPathComponent
         if PrivacyPolicy.isSystemSecurityOrSelf(appName: trimmed, bundleID: trimmed)
             || PrivacyPolicy.isSystemSecurityOrSelf(appName: appBase, bundleID: appBase) {
-            return .deny(reason: "Blocked launching protected system or Glide app (\(trimmed)).")
+            return .deny(reason: "Blocked launching protected system or Pip app (\(trimmed)).")
         }
         if PrivacyPolicy.isPrivacyProtected(appName: trimmed, bundleID: trimmed, excludedBundleIDs: excludedBundleIDs)
             || PrivacyPolicy.isPrivacyProtected(appName: appBase, bundleID: appBase, excludedBundleIDs: excludedBundleIDs) {
@@ -768,6 +874,7 @@ public actor SafetyGate {
 
     private static func shouldGateReturn(snapshot: ScreenSnapshot?) -> Bool {
         guard let snapshot else { return true }
+        if isTerminalOrScriptingApp(snapshot.appName) { return true }  // Return runs the command
         if isSafeReturnApp(snapshot) { return false }
         if let focused = snapshot.elements.first(where: \.isFocused) {
             let role = focused.role.lowercased()

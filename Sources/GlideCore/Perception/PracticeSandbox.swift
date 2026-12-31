@@ -9,7 +9,7 @@ public struct PracticeNoteState: Codable, Sendable {
 
     public static let initial = PracticeNoteState(
         title: "Sunday ideas",
-        body: "Walk by the river, bake sourdough, test Glide.",
+        body: "Walk by the river, bake sourdough, test Pip.",
         starred: false,
         color: "peach",
         colors: ["peach", "blue", "mint", "amber", "lavender"]
@@ -39,7 +39,7 @@ public actor PracticeSandbox {
             ScreenElement(index: 6, role: "AXButton", label: "Save", frame: ScreenRect(x: 466, y: 244, width: 76, height: 30), source: .practice),
         ]
         return ScreenSnapshot(
-            appName: "Glide Practice",
+            appName: "Pip Practice",
             bundleIdentifier: "dev.glide.practice",
             pid: 0,
             windowTitle: "\(state.title) (\(state.color)\(state.starred ? ", ★" : ""))",

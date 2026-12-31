@@ -14,8 +14,8 @@ public enum RemotePWA {
 
     public static let manifestJSON = ##"""
     {
-      "name": "Glide Remote",
-      "short_name": "Glide",
+      "name": "Pip Remote",
+      "short_name": "Pip",
       "start_url": "/",
       "display": "standalone",
       "background_color": "#0f0f0e",
@@ -34,12 +34,12 @@ public enum RemotePWA {
       <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
       <meta name="apple-mobile-web-app-capable" content="yes">
       <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-      <meta name="apple-mobile-web-app-title" content="Glide">
+      <meta name="apple-mobile-web-app-title" content="Pip">
       <meta name="theme-color" content="#0f0f0e">
       <link rel="manifest" href="/manifest.webmanifest">
       <link rel="apple-touch-icon" href="/icon.svg">
       <link rel="icon" href="/icon.svg" type="image/svg+xml">
-      <title>Glide Remote</title>
+      <title>Pip Remote</title>
       <style>
         :root {
           --bg: #0f0f0e;
@@ -331,8 +331,8 @@ public enum RemotePWA {
     <body>
       <div id="pair-view">
         <div class="pair-card">
-          <img src="/icon.svg" alt="Glide">
-          <h1>Glide Remote</h1>
+          <img src="/icon.svg" alt="Pip">
+          <h1>Pip Remote</h1>
           <p>Enter the pairing token shown by your Mac over Tailscale.</p>
           <input id="pair-token" class="pair-input" placeholder="XXXX-XXXX-XXXX" autocomplete="off" autocorrect="off" autocapitalize="characters" spellcheck="false">
           <button id="pair-submit" class="btn-primary">Connect</button>
@@ -396,7 +396,7 @@ public enum RemotePWA {
         </div>
 
         <footer>
-          <input id="cmd-input" type="text" placeholder="Ask or command Glide…" enterkeyhint="send" autocomplete="off">
+          <input id="cmd-input" type="text" placeholder="Ask or command Pip…" enterkeyhint="send" autocomplete="off">
           <button id="ptt-btn" class="dock-btn" title="Hold to speak">Hold</button>
           <button id="stop-btn" class="dock-btn" title="Stop agent">■</button>
         </footer>
@@ -424,7 +424,7 @@ public enum RemotePWA {
         let keepAwake = false;
         let vncURL = null;
         let login = "";
-        let appName = "Glide";
+        let appName = "Pip";
         let elements = [];
         let pendingCommand = null;
         let hasFrame = false;

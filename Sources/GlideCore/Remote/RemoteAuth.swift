@@ -1,7 +1,7 @@
 import Foundation
 import Security
 
-/// Authentication, strict bind-address validation, and short-token Keychain storage for Glide Remote.
+/// Authentication, strict bind-address validation, and short-token Keychain storage for Pip Remote.
 public enum RemoteAuth {
     public static let pairingTokenAccount = "remote.pairing.token"
     private static let alphabet = Array("ABCDEFGHJKLMNPQRSTUVWXYZ23456789") // 32 unambiguous chars (5 bits each)

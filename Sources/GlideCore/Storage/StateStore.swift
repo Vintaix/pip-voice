@@ -26,11 +26,7 @@ public actor StateStore {
     private var cachedWorkflowsStamp: FileStamp?
 
     public init(baseDirectory: URL? = nil) {
-        let dir = baseDirectory ?? {
-            let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
-                ?? URL(fileURLWithPath: NSTemporaryDirectory())
-            return appSupport.appendingPathComponent("Glide", isDirectory: true)
-        }()
+        let dir = baseDirectory ?? AppFolder.url
         self.baseDirectory = dir
         self.memory = MemoryStore(baseDirectory: dir)
         self.configURL = dir.appendingPathComponent("config.json")

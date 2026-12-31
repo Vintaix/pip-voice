@@ -64,7 +64,7 @@ public enum FluidSTTModel: String, Codable, Sendable, CaseIterable {
 /// Manages the persistent FluidAudio `AsrManager` on the Apple Neural Engine.
 /// - Lazy-loaded on first speech (or via `glide stt-setup`).
 /// - Automatically unloads after 3 idle minutes to keep background RAM ~30 MB.
-/// - Applies v0.18.7 decode-time custom vocabulary boosting Glide/Raycast + running app names!
+/// - Applies v0.18.7 decode-time custom vocabulary boosting Pip/Raycast + running app names!
 public actor FluidAudioSTT {
     public static let shared = FluidAudioSTT()
 
@@ -73,7 +73,8 @@ public actor FluidAudioSTT {
     private var isLoading = false
     private var lastUsed: Date = .distantPast
     private var unloadTask: Task<Void, Never>?
-    private let idleUnloadSeconds: TimeInterval = 180
+    /// Pip off unloads at once. While Pip is on the model stays ready: reloading takes seconds.
+    private let idleUnloadSeconds: TimeInterval = 12 * 3600
 
     public init() {}
 
@@ -85,9 +86,7 @@ public actor FluidAudioSTT {
     public func ensureLoaded(model: FluidSTTModel = .ultra, extraVocab: [String] = []) async throws {
         if let mgr = manager, loadedModel == model {
             touch()
-            if !extraVocab.isEmpty {
-                await applyVocabulary(manager: mgr, extra: extraVocab)
-            }
+            await applyVocabulary(manager: mgr, extra: extraVocab)  // learns the name of an app added since
             return
         }
         guard !isLoading else {
@@ -110,6 +109,7 @@ public actor FluidAudioSTT {
         let models = try await AsrModels.downloadAndLoad(version: model.asrVersion)
         let mgr = AsrManager(config: .default)
         try await mgr.loadModels(models)
+        knownWords = []
         await applyVocabulary(manager: mgr, extra: extraVocab)
 
         self.manager = mgr
@@ -226,13 +226,15 @@ public actor FluidAudioSTT {
         }
     }
 
-    /// Boosts Glide keywords, Raycast, and currently running macOS app names using v0.18.7 decode-time biasing.
+    /// Boosts Pip keywords, Raycast, and currently running macOS app names using v0.18.7 decode-time biasing.
+    private var knownWords = Set<String>()
+
     private func applyVocabulary(manager: AsrManager, extra: [String]) async {
         let allNames: [String] = NSWorkspace.shared.runningApplications
             .filter { $0.activationPolicy == .regular }
             .compactMap { $0.localizedName }
-        let runningNames = Array(allNames.prefix(20))
-        let builtins = ["Glide", "Raycast", "Ghostty", "Figma", "Linear", "Cursor", "Antigravity", "Confetti", "Allow once", "Undo", "Redo"]
+        let runningNames = Array(allNames.prefix(20)) + AppFinder.installed().filter { $0.value.hasPrefix("/Applications/") }.keys.map { $0.components(separatedBy: " (")[0] }
+        let builtins = ["Hey Pip", "Pip", NSFullUserName().split(separator: " ").first.map(String.init) ?? "Mac", "Mac mini", "browser", "Undo", "Redo"]
         var seen = Set<String>()
         var terms: [CustomVocabularyTerm] = []
         for raw in (builtins + runningNames + extra) {
@@ -240,7 +242,8 @@ public actor FluidAudioSTT {
             guard clean.count >= 3, seen.insert(clean.lowercased()).inserted else { continue }
             terms.append(CustomVocabularyTerm(text: clean))
         }
-        if !terms.isEmpty {
+        if !terms.isEmpty, seen != knownWords {
+            knownWords = seen
             await manager.setCustomVocabulary(terms)
         }
     }
@@ -248,7 +251,7 @@ public actor FluidAudioSTT {
 
 /// Optional strictly-loopback OpenAI-compatible HTTP STT client (for `mlx-qwen3-asr`, `whisper-server`, `parakeet-mlx`).
 public enum LoopbackHTTPSTT {
-    public static func transcribe(samples16k: [Float], baseURL: String, language: String? = nil) async throws -> STTResult {
+    public static func transcribe(samples16k: [Float], baseURL: String, path: String = "/v1/audio/transcriptions", language: String? = nil) async throws -> STTResult {
         guard let parsed = URL(string: baseURL),
               let rawHost = parsed.host?.lowercased() else {
             throw NSError(domain: "GlideSTT", code: 2, userInfo: [NSLocalizedDescriptionKey: "Refused non-loopback local STT URL: \(baseURL)"])
@@ -257,7 +260,7 @@ public enum LoopbackHTTPSTT {
         guard ["127.0.0.1", "localhost", "::1"].contains(host) else {
             throw NSError(domain: "GlideSTT", code: 2, userInfo: [NSLocalizedDescriptionKey: "Refused non-loopback local STT URL: \(baseURL)"])
         }
-        let endpoint = baseURL.trimmingCharacters(in: CharacterSet(charactersIn: "/")) + "/v1/audio/transcriptions"
+        let endpoint = baseURL.trimmingCharacters(in: CharacterSet(charactersIn: "/")) + path
         guard let url = URL(string: endpoint) else {
             throw NSError(domain: "GlideSTT", code: 3, userInfo: [NSLocalizedDescriptionKey: "Invalid STT URL."])
         }
@@ -293,7 +296,7 @@ public enum LoopbackHTTPSTT {
         return STTResult(text: text.trimmingCharacters(in: .whitespacesAndNewlines), engine: "http-loopback", model: host, latencyMs: elapsed)
     }
 
-    private static func encodeWAV16kMono(_ samples: [Float]) -> Data {
+    static func encodeWAV16kMono(_ samples: [Float]) -> Data {
         let numSamples = samples.count
         let dataSize = UInt32(numSamples * 2)
         var out = Data(capacity: 44 + Int(dataSize))

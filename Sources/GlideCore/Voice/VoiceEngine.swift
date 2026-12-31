@@ -44,7 +44,7 @@ private final class SpeechRequestBox: @unchecked Sendable {
 /// - **Hardware AEC**: `AVAudioEngine` with `setVoiceProcessingEnabled(true)` (VoiceProcessingIO) so duplex barge-in works on MacBook speakers.
 /// - **Pass 1 (live partials)**: Apple on-device `SFSpeechRecognizer` streams live words while speaking (if authorized) + smart trailing-pause VAD.
 /// - **Pass 2 (final transcript, ~68-88 ms on ANE)**: `FluidAudio` Parakeet Ultra (or Phonon-2 / Redux / v2 / v3 / Bark3Clean / Japanese / 110M)
-///   with decode-time custom vocabulary boosting Glide, Raycast, and running app names.
+///   with decode-time custom vocabulary boosting Pip, Raycast, and running app names.
 /// - Falls back seamlessly to Apple Speech (while model downloads or if `sttEngine == "apple"`) or loopback HTTP STT (`mlx-qwen3-asr` / `whisper-server`).
 @MainActor
 public final class VoiceEngine: NSObject {
@@ -439,11 +439,84 @@ public final class SpeechSpeaker {
     private let synth = AVSpeechSynthesizer()
     private var audioPlayer: AVAudioPlayer?
     private var remoteTask: Task<Void, Never>?
+    private var localEngine: AVAudioEngine?
+    /// Told when talking starts and ends (local voice only).
+    public var onSpeaking: ((Bool) -> Void)?
+    /// Loudness per 20 ms of what is heard right now (local voice only).
+    public var onWave: (([Float]) -> Void)?
+    private var levels: [Float] = []
+    private var waves: Task<Void, Never>?
+    public private(set) var isSpeaking = false {
+        didSet { if isSpeaking != oldValue { onSpeaking?(isSpeaking) } }
+    }
 
     public init() {}
 
+    /// Plays while the voice is still being made, so the answer starts at once.
+    @available(macOS 15.0, *)
+    private func speakLocal(_ text: String, voice: String, rate: Float) {
+        remoteTask = Task { [weak self] in
+            do {
+                let engine = AVAudioEngine()
+                let node = AVAudioPlayerNode()
+                guard let format = AVAudioFormat(standardFormatWithSampleRate: LocalVoice.sampleRate, channels: 1) else { return }
+                if let speaker = MacSpeaker.shared.device { try? engine.outputNode.auAudioUnit.setDeviceID(speaker) }
+                engine.attach(node)
+                engine.connect(node, to: engine.mainMixerNode, format: format)
+                try engine.start()
+                node.play()
+                self?.localEngine = engine
+                self?.isSpeaking = true
+                let begin = Date()
+                var started: Date?
+                var seconds = 0.0
+                for try await frame in try await LocalVoice.shared.stream(text, voice: voice) {
+                    if Task.isCancelled { return }
+                    guard let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(frame.samples.count)),
+                          let out = buffer.floatChannelData?[0] else { continue }
+                    for (i, v) in frame.samples.enumerated() { out[i] = tanh(2.6 * v) }  // about 8 dB louder so it stands above music, and never clips
+                    buffer.frameLength = buffer.frameCapacity
+                    let step = Int(LocalVoice.sampleRate / 50)
+                    self?.levels += stride(from: 0, to: frame.samples.count, by: step).map { FluidAudioSTT.rms(of: Array(frame.samples[$0..<min($0 + step, frame.samples.count)])) }
+                    if started == nil {
+                        started = Date()
+                        self?.showWaves()
+                        VoiceLog.write(String(format: "speaking: first sound after %.0f ms", Date().timeIntervalSince(begin) * 1000))
+                    }
+                    seconds += Double(frame.samples.count) / LocalVoice.sampleRate
+                    node.scheduleBuffer(buffer, completionHandler: nil)
+                }
+                let left = seconds - Date().timeIntervalSince(started ?? begin) + 0.3
+                if left > 0 { try await Task.sleep(for: .seconds(left)) }
+                if Task.isCancelled { return }
+                engine.stop()
+                self?.localEngine = nil
+                self?.isSpeaking = false
+            } catch {
+                if Task.isCancelled { return }
+                VoiceLog.write("voice failed: \(error.localizedDescription)")
+                self?.isSpeaking = false
+                self?.speakSystem(text, rate: rate)
+            }
+        }
+    }
+
+    /// The voice is made faster than it sounds, so hand out the loudness at the pace of the sound.
+    private func showWaves() {
+        let begin = Date()
+        waves = Task { [weak self] in
+            var sent = 0
+            while !Task.isCancelled, let self, self.isSpeaking {
+                let now = min(self.levels.count, Int(Date().timeIntervalSince(begin) * 50))
+                if now > sent { self.onWave?(Array(self.levels[sent..<now])) }
+                sent = max(sent, now)
+                try? await Task.sleep(for: .milliseconds(40))
+            }
+        }
+    }
+
     /// Validates that a local TTS URL is strictly loopback (`127.0.0.1`, `localhost`, `::1`) and returns the speech endpoint.
-    public static func resolvedLoopbackTTSURL(_ raw: String) -> URL? {
+    public nonisolated static func resolvedLoopbackTTSURL(_ raw: String) -> URL? {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, var comps = URLComponents(string: trimmed) else { return nil }
         guard let scheme = comps.scheme?.lowercased(), scheme == "http" || scheme == "https" else { return nil }
@@ -457,6 +530,16 @@ public final class SpeechSpeaker {
         return comps.url
     }
 
+    /// `/warm` loads the voice while the person is still talking; `/stop` clears it from memory.
+    public nonisolated static func tellService(_ raw: String, _ path: String) {
+        guard let speech = resolvedLoopbackTTSURL(raw), var comps = URLComponents(url: speech, resolvingAgainstBaseURL: false) else { return }
+        comps.path = path
+        guard let url = comps.url else { return }
+        var req = URLRequest(url: url, timeoutInterval: 2)
+        req.httpMethod = "POST"
+        URLSession.shared.dataTask(with: req).resume()
+    }
+
     public func speak(
         _ text: String,
         rate: Float = AVSpeechUtteranceDefaultSpeechRate,
@@ -468,26 +551,33 @@ public final class SpeechSpeaker {
         guard !clean.isEmpty else { return }
         stop()
 
+        if #available(macOS 15.0, *), let voice, LocalVoice.knows(voice) {
+            speakLocal(clean, voice: voice, rate: rate)
+            return
+        }
+
         if let rawURL = kokoroURL, let endpoint = Self.resolvedLoopbackTTSURL(rawURL) {
             let clampedSpeed = max(0.5, min(2.0, speed))
             let chosenVoice = (voice?.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap { $0.isEmpty ? nil : $0 } ?? "af_heart"
             remoteTask = Task { [weak self] in
-                if let audioData = await Self.fetchKokoroAudio(text: clean, endpoint: endpoint, voice: chosenVoice, speed: clampedSpeed),
-                   !Task.isCancelled {
-                    await MainActor.run {
-                        guard let self else { return }
-                        if let player = try? AVAudioPlayer(data: audioData) {
-                            self.audioPlayer = player
-                            player.prepareToPlay()
-                            player.play()
-                            return
-                        }
-                        self.speakSystem(clean, rate: rate)
+                let parts = Self.sentences(clean)
+                func fetch(_ i: Int) -> Task<Data?, Never>? {
+                    guard i < parts.count else { return nil }
+                    return Task { await Self.fetchKokoroAudio(text: parts[i], endpoint: endpoint, voice: chosenVoice, speed: clampedSpeed) }
+                }
+                var next = fetch(0)
+                for i in parts.indices {
+                    let data = await next?.value
+                    guard let self, !Task.isCancelled else { return }
+                    guard let data, let player = try? AVAudioPlayer(data: data) else {
+                        self.speakSystem(parts[i...].joined(separator: " "), rate: rate)
+                        return
                     }
-                } else if !Task.isCancelled {
-                    await MainActor.run {
-                        self?.speakSystem(clean, rate: rate)
-                    }
+                    next = fetch(i + 1)
+                    self.audioPlayer = player
+                    player.play()
+                    try? await Task.sleep(for: .seconds(player.duration))
+                    if Task.isCancelled { return }
                 }
             }
             return
@@ -499,6 +589,11 @@ public final class SpeechSpeaker {
     public func stop() {
         remoteTask?.cancel()
         remoteTask = nil
+        waves?.cancel()
+        levels = []
+        localEngine?.stop()
+        localEngine = nil
+        isSpeaking = false
         if let player = audioPlayer, player.isPlaying {
             player.stop()
         }
@@ -506,6 +601,14 @@ public final class SpeechSpeaker {
         if synth.isSpeaking {
             synth.stopSpeaking(at: .immediate)
         }
+    }
+
+    nonisolated static func sentences(_ text: String) -> [String] {
+        var out: [String] = []
+        text.enumerateSubstrings(in: text.startIndex..., options: .bySentences) { s, _, _, _ in
+            if let s = s?.trimmingCharacters(in: .whitespacesAndNewlines), !s.isEmpty { out.append(s) }
+        }
+        return out.isEmpty ? [text] : out
     }
 
     private func speakSystem(_ clean: String, rate: Float) {

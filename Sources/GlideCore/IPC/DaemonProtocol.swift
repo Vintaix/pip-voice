@@ -102,6 +102,8 @@ public enum AnyCodableValue: Codable, Sendable, Equatable {
 
 public protocol DaemonUIHandler: Sendable {
     func toggleOverlay(listen: Bool) async
+    /// Treats a text as if the microphone heard it.
+    func hear(_ text: String, dictated: Bool) async
     func clearAnnotations() async
 }
 
@@ -195,7 +197,7 @@ public actor DaemonDispatcher {
                     return DaemonResponse(
                         id: req.id,
                         ok: false,
-                        error: "Only a trusted Glide UI (overlay, Raycast, Remote PWA, or CLI with ui.key) can approve actions."
+                        error: "Only a trusted Pip UI (overlay, Raycast, Remote PWA, or CLI with ui.key) can approve actions."
                     )
                 }
             }
@@ -307,6 +309,24 @@ public actor DaemonDispatcher {
             } catch {
                 return DaemonResponse(id: req.id, ok: false, error: error.localizedDescription)
             }
+
+        case "hear":
+            // It can say yes to a pending action, so it needs the same key.
+            if let expected = currentUIKey(), !UIKeyManager.verify(p["uiKey"]?.stringValue, against: expected) {
+                return DaemonResponse(id: req.id, ok: false, error: "Only a trusted Pip UI (overlay, Raycast, Remote PWA, or CLI with ui.key) can speak for the user.")
+            }
+            guard let uiHandler, let text = p["text"]?.stringValue, !text.isEmpty else {
+                return DaemonResponse(id: req.id, ok: false, error: "The app is not running, or there is no text.")
+            }
+            await uiHandler.hear(text, dictated: p["dictated"]?.boolValue ?? false)
+            return DaemonResponse(id: req.id, ok: true)
+
+        case "find_song":
+            // Looks a song up in Spotify without playing it.
+            let begin = Date(), found = await SpotifyPlayer.find(kind: p["kind"]?.stringValue ?? "song", query: p["text"]?.stringValue ?? "")
+            return DaemonResponse(id: req.id, ok: found.uri != nil, result: .object([
+                "uri": .string(found.uri ?? ""), "title": .string(found.message), "ms": .double(Date().timeIntervalSince(begin) * 1000),
+            ]), error: found.uri == nil ? found.message : nil)
 
         case "toggle_voice":
             let listen = p["listen"]?.boolValue ?? true

@@ -47,6 +47,12 @@ public final class MacPowerMonitor: @unchecked Sendable {
 
     public init() {}
 
+    /// The lock screen is on: whoever is in the room may be someone else.
+    public static var isLocked: Bool {
+        let flag = (CGSessionCopyCurrentDictionary() as? [String: Any])?["CGSSessionScreenIsLocked"]
+        return flag as? Bool ?? ((flag as? Int) == 1)
+    }
+
     public func startObserving() {
         let shouldStart: Bool = lock.withLock {
             guard !observing else { return false }
@@ -140,7 +146,7 @@ public final class MacPowerMonitor: @unchecked Sendable {
     public func wakeDisplay() -> Bool {
         var assertionID: IOPMAssertionID = 0
         let res = IOPMAssertionDeclareUserActivity(
-            "Glide remote session wake" as CFString,
+            "Pip remote session wake" as CFString,
             kIOPMUserActiveLocal,
             &assertionID
         )
@@ -198,7 +204,7 @@ public final class MacPowerMonitor: @unchecked Sendable {
         var hints: [String] = []
         if screenLocked {
             hints.append("Unlock over Tailscale via macOS Screen Sharing (vnc://) — enable System Settings → General → Sharing → Screen Sharing.")
-            hints.append("Glide automatically resumes the instant the Mac unlocks.")
+            hints.append("Pip automatically resumes the instant the Mac unlocks.")
         }
         if count == 0 {
             hints.append("For closed-lid clamshell or headless Mac use, attach an HDMI dummy plug or a virtual display (e.g. BetterDisplay).")
@@ -207,7 +213,7 @@ public final class MacPowerMonitor: @unchecked Sendable {
             hints.append("Keep Awake automatically activates while your iPhone is connected; enable 'Wake for network access' for deep sleep.")
         }
         if !sr {
-            hints.append("Grant Screen Recording to Glide.app for pixel mirroring; Semantic Tap List mode works with Accessibility alone.")
+            hints.append("Grant Screen Recording to Pip.app for pixel mirroring; Semantic Tap List mode works with Accessibility alone.")
         }
         if adHoc {
             hints.append("Ad-hoc signed build: set GLIDE_SIGN_IDENTITY to a local Keychain/Apple Development certificate so rebuilds keep TCC permissions.")
@@ -250,7 +256,7 @@ public final class MacPowerMonitor: @unchecked Sendable {
                 if IOPMAssertionCreateWithName(
                     kIOPMAssertionTypePreventUserIdleSystemSleep as CFString,
                     IOPMAssertionLevel(kIOPMAssertionLevelOn),
-                    "Glide remote client connected" as CFString,
+                    "Pip remote client connected" as CFString,
                     &id
                 ) == kIOReturnSuccess {
                     systemAssertionID = id
@@ -261,7 +267,7 @@ public final class MacPowerMonitor: @unchecked Sendable {
                 if IOPMAssertionCreateWithName(
                     kIOPMAssertionTypePreventUserIdleDisplaySleep as CFString,
                     IOPMAssertionLevel(kIOPMAssertionLevelOn),
-                    "Glide remote mirror active" as CFString,
+                    "Pip remote mirror active" as CFString,
                     &id
                 ) == kIOReturnSuccess {
                     displayAssertionID = id

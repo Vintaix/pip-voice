@@ -401,9 +401,9 @@ public struct FakeDemoProvider: ModelProvider {
         } else if lower.contains("color") {
             reply = "say \"The note color is currently shown in the Color button.\"\ndone \"Reported note color.\""
         } else if lower.contains("search") {
-            reply = "press cmd+f\ntype \"Glide\"\ndone \"Opened search.\""
+            reply = "press cmd+f\ntype \"Pip\"\ndone \"Opened search.\""
         } else {
-            reply = "say \"Glide demo mode is active. Connect Ollama or an API key for general planning.\"\ndone \"Demo complete.\""
+            reply = "say \"Pip demo mode is active. Connect Ollama or an API key for general planning.\"\ndone \"Demo complete.\""
         }
         return ModelResponse(text: reply, inputTokens: 0, outputTokens: 0, firstTokenProbs: ["A": 0.92], inferMs: 1.0)
     }

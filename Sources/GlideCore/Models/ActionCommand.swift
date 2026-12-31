@@ -42,6 +42,22 @@ public enum ActionCommand: Codable, Sendable, Equatable {
     case tile(app: String?, layout: WindowTile)
     case shortcut(String, input: String?)
     case raycast(String)
+    /// kind: song, artist, album or playlist
+    case play(kind: String, query: String)
+    /// Which speakers or headphones play the sound.
+    case sound(String)
+    /// An open tab in the browser.
+    case tab(String)
+    /// Takes an app out of sight. Nothing in it is closed.
+    case hideApp(String)
+    /// The video in the browser: play, pause, full, small.
+    case video(String)
+    /// Change the text in the field he is in.
+    case edit(String)
+    /// The whole text of what is in front, for the next step.
+    case read
+    /// What has to be remembered during a long job.
+    case note(String)
     case wait(seconds: Double)
     case showNumbers
     case hideNumbers
@@ -88,6 +104,20 @@ public enum ActionCommand: Codable, Sendable, Equatable {
             return "shortcut \"\(name)\""
         case .raycast(let deeplink):
             return "raycast \(deeplink)"
+        case .play(let kind, let query):
+            return "play \(kind) \"\(query)\""
+        case .sound(let device):
+            return "sound \"\(device)\""
+        case .hideApp(let name):
+            return "hide \"\(name)\""
+        case .video(let what):
+            return "video \(what)"
+        case .tab(let name):
+            return "tab \"\(name)\""
+        case .edit(let instruction):
+            return "edit \"\(instruction.replacingOccurrences(of: "\"", with: "'"))\""
+        case .read: return "read"
+        case .note(let text): return "note \"\(text)\""
         case .wait(let s):
             return "wait \(String(format: "%.2f", s))"
         case .showNumbers:
@@ -123,6 +153,7 @@ public enum ActionCommand: Codable, Sendable, Equatable {
 
         switch verb {
         case "click", "tap":
+            if rest.count == 1, tailText.hasPrefix("\"") { return .clickLabel(rest[0]) }
             return parseClick(rest, clicks: 1, button: "left")
         case "doubleclick", "dblclick", "double-click":
             return parseClick(rest, clicks: 2, button: "left")
@@ -186,6 +217,25 @@ public enum ActionCommand: Codable, Sendable, Equatable {
         case "raycast":
             let target = rest.first ?? unquote(tailText)
             return target.isEmpty ? nil : .raycast(target)
+        case "sound":
+            return rest.isEmpty ? nil : .sound(rest.joined(separator: " "))
+        case "hide":
+            return tailText.contains("\"") ? rest.first.map { .hideApp($0) } : nil
+        case "video":
+            return rest.first.flatMap { BrowserWish.Video(rawValue: $0.lowercased()) }.map { .video($0.rawValue) }
+        case "tab":
+            return tailText.contains("\"") ? rest.first.map { .tab($0) } : nil
+        case "edit":
+            return rest.isEmpty ? nil : .edit(rest.joined(separator: " "))
+        case "play":
+            // Only with quotes: "play something nice" is a person talking, not a command line.
+            guard tailText.contains("\""), let kind = rest.first?.lowercased() else { return nil }
+            if rest.count >= 2, SpotifyPlayer.kinds.contains(kind) { return .play(kind: kind, query: rest.dropFirst().joined(separator: " ")) }
+            return .play(kind: "song", query: rest.joined(separator: " "))
+        case "read":
+            return rest.isEmpty || rest.count <= 3 ? .read : nil
+        case "note":
+            return tailText.contains("\"") ? .note(unquote(tailText)) : nil
         case "wait", "sleep":
             let secs = rest.first.map { parseFiniteSeconds($0, default: 0.5) } ?? 0.5
             return .wait(seconds: min(max(secs, 0.05), 30.0))

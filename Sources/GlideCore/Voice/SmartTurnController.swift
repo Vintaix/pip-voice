@@ -8,7 +8,7 @@ import os
 /// - Strictly opt-in / off by default; zero silent downloads and 0 bytes of audio buffer RAM when disabled.
 /// - Takes the last 8 seconds (128,000 samples) of 16 kHz mono Float32 PCM (front zero-padded, most recent audio last).
 /// - Verifies pinned HuggingFace commit + HTTPS host allowlist + per-file SHA-256 digests before install.
-/// - Fails open (`nil`) whenever disabled, uncached, or loading, falling back seamlessly to Glide's silence timers.
+/// - Fails open (`nil`) whenever disabled, uncached, or loading, falling back seamlessly to Pip's silence timers.
 /// Adapted from Benson's `SmartTurnController` (MIT).
 public final class SmartTurnController: @unchecked Sendable {
     public static let shared = SmartTurnController()
@@ -60,11 +60,7 @@ public final class SmartTurnController: @unchecked Sendable {
     private init() {}
 
     public static func cachedModelDirectory() -> URL? {
-        guard let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first else {
-            return nil
-        }
-        return appSupport
-            .appendingPathComponent("Glide", isDirectory: true)
+        return AppFolder.url
             .appendingPathComponent("Models", isDirectory: true)
             .appendingPathComponent("SmartTurn-v3.2", isDirectory: true)
             .appendingPathComponent("smart_turn.mlmodelc", isDirectory: true)

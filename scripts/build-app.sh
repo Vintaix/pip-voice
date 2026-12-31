@@ -3,7 +3,9 @@ set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 DIST_DIR="$ROOT_DIR/dist"
-APP_DIR="$DIST_DIR/Glide.app"
+APP_NAME="${PIP_APP_NAME:-Pip}"
+CLI_NAME="pip-voice"  # not "pip": that is Python's
+APP_DIR="$DIST_DIR/$APP_NAME.app"
 CONTENTS="$APP_DIR/Contents"
 MACOS_DIR="$CONTENTS/MacOS"
 RESOURCES="$CONTENTS/Resources"
@@ -42,7 +44,7 @@ if [[ -z "$VERSION" ]]; then
 fi
 VERSION="${VERSION#v}"
 BUILD_NUMBER="${GLIDE_BUILD_NUMBER:-$(git rev-list --count HEAD 2>/dev/null || echo 1)}"
-BUNDLE_ID="${GLIDE_BUNDLE_ID:-dev.glide.Glide}"
+BUNDLE_ID="${GLIDE_BUNDLE_ID:-io.github.vintaix.pip}"
 ARCH="$(uname -m)"
 
 CXX_FLAGS=()
@@ -66,24 +68,26 @@ if [[ "$ARCH" == "arm64" ]]; then
   fi
 fi
 
-echo "Building Glide $VERSION ($BUILD_NUMBER) for $ARCH using $SWIFT..."
-"$SWIFT" build -c release --scratch-path "$SCRATCH_PATH" --product GlideApp "${CC_FLAGS[@]}" "${SWIFTC_FLAGS[@]}" "${CXX_FLAGS[@]}"
-"$SWIFT" build -c release --scratch-path "$SCRATCH_PATH" --product glide "${CC_FLAGS[@]}" "${SWIFTC_FLAGS[@]}" "${CXX_FLAGS[@]}"
+echo "Building $APP_NAME $VERSION ($BUILD_NUMBER) for $ARCH using $SWIFT..."
+"$SWIFT" build -c release --scratch-path "$SCRATCH_PATH" --product GlideApp "${CC_FLAGS[@]}" "${SWIFTC_FLAGS[@]}" ${CXX_FLAGS[@]+"${CXX_FLAGS[@]}"}
+"$SWIFT" build -c release --scratch-path "$SCRATCH_PATH" --product glide "${CC_FLAGS[@]}" "${SWIFTC_FLAGS[@]}" ${CXX_FLAGS[@]+"${CXX_FLAGS[@]}"}
 
 BIN_DIR="$("$SWIFT" build -c release --scratch-path "$SCRATCH_PATH" --show-bin-path)"
 
 rm -rf "$APP_DIR"
 mkdir -p "$MACOS_DIR" "$RESOURCES/bin"
 
-cp "$BIN_DIR/GlideApp" "$MACOS_DIR/GlideApp"
-cp "$BIN_DIR/glide" "$RESOURCES/bin/glide"
+cp "$BIN_DIR/GlideApp" "$MACOS_DIR/$APP_NAME"
+cp "$BIN_DIR/glide" "$RESOURCES/bin/$CLI_NAME"
 if command -v strip >/dev/null 2>&1; then
-  strip -x "$MACOS_DIR/GlideApp" "$RESOURCES/bin/glide" || true
+  strip -x "$MACOS_DIR/$APP_NAME" "$RESOURCES/bin/$CLI_NAME" || true
 fi
 for bundle in "$BIN_DIR"/*.bundle; do
   [[ -e "$bundle" ]] && cp -R "$bundle" "$RESOURCES/"
 done
-chmod +x "$MACOS_DIR/GlideApp" "$RESOURCES/bin/glide"
+cp -R Sources/GlideApp/Pip "$RESOURCES/Pip"
+cp scripts/Pip.icns "$RESOURCES/Pip.icns"
+chmod +x "$MACOS_DIR/$APP_NAME" "$RESOURCES/bin/$CLI_NAME"
 
 cat > "$CONTENTS/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
@@ -93,15 +97,15 @@ cat > "$CONTENTS/Info.plist" <<PLIST
   <key>CFBundleDevelopmentRegion</key>
   <string>en</string>
   <key>CFBundleExecutable</key>
-  <string>GlideApp</string>
+  <string>${APP_NAME}</string>
   <key>CFBundleIdentifier</key>
   <string>${BUNDLE_ID}</string>
   <key>CFBundleInfoDictionaryVersion</key>
   <string>6.0</string>
   <key>CFBundleName</key>
-  <string>Glide</string>
+  <string>${APP_NAME}</string>
   <key>CFBundleDisplayName</key>
-  <string>Glide</string>
+  <string>${APP_NAME}</string>
   <key>CFBundlePackageType</key>
   <string>APPL</string>
   <key>CFBundleShortVersionString</key>
@@ -110,20 +114,22 @@ cat > "$CONTENTS/Info.plist" <<PLIST
   <string>${BUILD_NUMBER}</string>
   <key>LSMinimumSystemVersion</key>
   <string>14.0</string>
+  <key>CFBundleIconFile</key>
+  <string>Pip</string>
   <key>LSUIElement</key>
   <true/>
   <key>NSHighResolutionCapable</key>
   <true/>
   <key>NSMicrophoneUsageDescription</key>
-  <string>Glide uses the microphone for local voice commands and live voice sessions.</string>
+  <string>${APP_NAME} uses the microphone for local voice commands and live voice sessions.</string>
   <key>NSAudioCaptureUsageDescription</key>
-  <string>Glide uses optional system-audio loopback only when Neural Echo Cancellation is enabled to cancel laptop speaker playback locally.</string>
+  <string>${APP_NAME} uses optional system-audio loopback only when Neural Echo Cancellation is enabled to cancel laptop speaker playback locally.</string>
   <key>NSSpeechRecognitionUsageDescription</key>
-  <string>Glide uses on-device speech recognition to turn your voice commands into text locally.</string>
+  <string>${APP_NAME} uses on-device speech recognition to turn your voice commands into text locally.</string>
   <key>NSAppleEventsUsageDescription</key>
-  <string>Glide uses Apple Events to automate apps and trigger Shortcuts and Raycast commands cleanly.</string>
+  <string>${APP_NAME} uses Apple Events to automate apps and trigger Shortcuts and Raycast commands cleanly.</string>
   <key>NSScreenCaptureUsageDescription</key>
-  <string>Glide captures the active display or window only when needed to read unlabeled text or locate visual controls.</string>
+  <string>${APP_NAME} captures the active display or window only when needed to read unlabeled text or locate visual controls.</string>
 </dict>
 </plist>
 PLIST
@@ -133,9 +139,9 @@ if command -v codesign >/dev/null 2>&1; then
   SIGN_OPTS=(--force --sign "$SIGN_ID")
   APP_SIGN_OPTS=()
   if [[ "$SIGN_ID" == "-" ]]; then
-    echo "Ad-hoc signing Glide.app (set GLIDE_SIGN_IDENTITY to keep TCC permissions across upgrades)..."
+    echo "Ad-hoc signing $APP_NAME.app (set GLIDE_SIGN_IDENTITY to keep TCC permissions across upgrades)..."
   else
-    echo "Signing Glide.app inside-out with hardened runtime using '$SIGN_ID'..."
+    echo "Signing $APP_NAME.app inside-out with hardened runtime using '$SIGN_ID'..."
     SIGN_OPTS+=(--options runtime --timestamp)
     if [[ -f "$ENTITLEMENTS" ]]; then
       APP_SIGN_OPTS+=(--entitlements "$ENTITLEMENTS")
@@ -151,16 +157,16 @@ if command -v codesign >/dev/null 2>&1; then
     codesign "${SIGN_OPTS[@]}" "$item"
   done < <(find "$CONTENTS" \( -name "*.dylib" -o -name "*.framework" -o -name "*.bundle" \) -print0 2>/dev/null)
 
-  codesign "${SIGN_OPTS[@]}" --identifier "${BUNDLE_ID}.cli" "$RESOURCES/bin/glide"
-  codesign "${SIGN_OPTS[@]}" "${APP_SIGN_OPTS[@]}" --identifier "$BUNDLE_ID" "$MACOS_DIR/GlideApp"
-  codesign "${SIGN_OPTS[@]}" "${APP_SIGN_OPTS[@]}" --identifier "$BUNDLE_ID" "$APP_DIR"
+  codesign "${SIGN_OPTS[@]}" --identifier "${BUNDLE_ID}.cli" "$RESOURCES/bin/$CLI_NAME"
+  codesign "${SIGN_OPTS[@]}" ${APP_SIGN_OPTS[@]+"${APP_SIGN_OPTS[@]}"} --identifier "$BUNDLE_ID" "$MACOS_DIR/$APP_NAME"
+  codesign "${SIGN_OPTS[@]}" ${APP_SIGN_OPTS[@]+"${APP_SIGN_OPTS[@]}"} --identifier "$BUNDLE_ID" "$APP_DIR"
   codesign --verify --deep --strict "$APP_DIR"
 fi
 
 echo "Built $APP_DIR"
 
 if [[ "$PACKAGE" == "1" ]]; then
-  ZIP_NAME="Glide-${VERSION}-macos-${ARCH}.zip"
+  ZIP_NAME="${APP_NAME}-${VERSION}-macos-${ARCH}.zip"
   ZIP_PATH="$DIST_DIR/$ZIP_NAME"
   rm -f "$ZIP_PATH" "$DIST_DIR/SHA256SUMS"
   ditto -c -k --keepParent "$APP_DIR" "$ZIP_PATH"

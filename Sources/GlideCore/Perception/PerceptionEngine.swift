@@ -52,7 +52,7 @@ final class DisplayBoundsCache: @unchecked Sendable {
         let fresh = await MainActor.run { () -> (ScreenRect, Double) in
             let s = NSScreen.main ?? NSScreen.screens.first
             let f = s?.frame ?? CGRect(x: 0, y: 0, width: 1440, height: 900)
-            return (ScreenRect(x: f.origin.x, y: f.origin.y, width: f.width, height: f.height), Double(s?.backingScaleFactor ?? 2.0))
+            return (Surroundings.topLeft(f, mainHeight: Double(NSScreen.screens.first?.frame.maxY ?? f.maxY)), Double(s?.backingScaleFactor ?? 2.0))
         }
         lock.withLock {
             cachedBounds = fresh.0
@@ -145,7 +145,8 @@ public actor PerceptionEngine {
         includeOCR: Bool = false,
         includeImage: Bool = false,
         forceFullImage: Bool = false,
-        annotateSoM: Bool = false
+        annotateSoM: Bool = false,
+        atPointer: Bool = false
     ) async -> ScreenObservation {
         let start = CFAbsoluteTimeGetCurrent()
         let frontApp = AccessibilityReader.frontmostApp()
@@ -158,9 +159,17 @@ public actor PerceptionEngine {
             excludedBundleIDs: config.excludedBundleIDs
         )
 
+        var fromPage: CraPage.Page?
         let ax: (app: String, bundleID: String?, pid: Int32, windowTitle: String, focusedIsSecure: Bool, elements: [ScreenElement])
         if frontIsProtected {
             ax = (frontName, frontBundle, frontPid, "", true, [])
+        } else if frontBundle == CraPage.bundleID, !includeImage, !includeOCR, let (around, page) = {
+            // The browser's own buttons from the screen, the page from the browser.
+            let around = AccessibilityReader.readFrontmost(excludedBundleIDs: config.excludedBundleIDs, withoutPages: true)
+            return CraPage.look().map { (around, $0) }
+        }() {
+            fromPage = page
+            ax = (around.app, around.bundleID, around.pid, page.title, around.focusedIsSecure, Array(around.elements.prefix(45)) + page.elements)
         } else if frontPid > 0, let cached = AXLiveCache.shared.cachedTree(for: frontPid) {
             ax = (cached.appName, cached.bundleID, cached.pid, cached.windowTitle, cached.focusedIsSecure, cached.elements)
         } else {
@@ -191,10 +200,10 @@ public actor PerceptionEngine {
         var scaleFactor = mainBounds.1
 
         // Auto-enable OCR if the app returned suspiciously few AX elements (e.g. WebGL/game/canvas/unaccessible Electron).
-        // Never capture OCR or pixels when a privacy-protected app (password manager / SecurityAgent / Glide) is frontmost.
-        let needsPixels = !frontIsProtected && (includeOCR || includeImage || (ax.elements.count < 2 && CGPreflightScreenCaptureAccess()))
+        // Never capture OCR or pixels when a privacy-protected app (password manager / SecurityAgent / Pip) is frontmost.
+        let needsPixels = !frontIsProtected && (includeOCR || includeImage || (ax.elements.count < 12 && fromPage == nil && CGPreflightScreenCaptureAccess()))
 
-        if needsPixels, let captured = try? await ScreenCapturer.captureActiveDisplay(excludedBundleIDs: config.excludedBundleIDs) {
+        if needsPixels, let captured = try? await ScreenCapturer.captureActiveDisplay(excludedBundleIDs: config.excludedBundleIDs, showing: atPointer ? nil : Surroundings.frontWindow(of: frontPid)) {
             displayBounds = captured.displayBounds
             scaleFactor = captured.scaleFactor
 
@@ -214,7 +223,7 @@ public actor PerceptionEngine {
                 )
             }
 
-            let wantOCR = includeOCR || ax.elements.count < 4
+            let wantOCR = includeOCR || ax.elements.count < 12
             let wantImage = includeImage && (!unchanged || forceFullImage || previousFrame == nil)
 
             // Single-pass Vision OCR shared between element extraction and pixel secret redaction.
@@ -296,7 +305,7 @@ public actor PerceptionEngine {
             merged = assignIndices(merged)
         }
 
-        let snap = ScreenSnapshot(
+        var snap = ScreenSnapshot(
             timestamp: Date(),
             appName: ax.app,
             bundleIdentifier: ax.bundleID,
@@ -311,6 +320,7 @@ public actor PerceptionEngine {
             isPractice: false,
             focusedIsSecure: ax.focusedIsSecure
         )
+        (snap.pageTab, snap.pageURL) = (fromPage?.tab, fromPage?.url)
         previousSnapshot = snap
         let elapsed = (CFAbsoluteTimeGetCurrent() - start) * 1000.0
         return ScreenObservation(

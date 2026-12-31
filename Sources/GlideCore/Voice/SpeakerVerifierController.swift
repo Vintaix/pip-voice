@@ -10,7 +10,7 @@ import os
 /// (`FluidInference/speaker-diarization-coreml`, 256-dim L2-normalized embedding).
 /// - Gated strictly to macOS 15.0+ (`isSupportedOnThisOS == false` on macOS 14) to avoid macOS 14 `libBNNS` CoreML crash.
 /// - Persists ONLY a 256-float L2-normalized centroid per audio input device UID (`~1 KB` JSON written
-///   atomically at mode `0600` to `~/Library/Application Support/Glide/voice_profiles.json`). Zero raw audio on disk.
+///   atomically at mode `0600` to `~/Library/Application Support/Pip/voice_profiles.json`). Zero raw audio on disk.
 /// - Always fails open `(true, nil)` when disabled, unsupported, not enrolled, or model unavailable.
 /// Adapted from Benson's `SpeakerVerifierController` (MIT).
 @MainActor
@@ -118,12 +118,7 @@ public final class SpeakerVerifierController {
     }
 
     public nonisolated static func defaultProfilesFileURL() -> URL {
-        let fm = FileManager.default
-        let appSupport = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
-            ?? fm.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support", isDirectory: true)
-        return appSupport
-            .appendingPathComponent("Glide", isDirectory: true)
-            .appendingPathComponent("voice_profiles.json", isDirectory: false)
+        return AppFolder.url.appendingPathComponent("voice_profiles.json", isDirectory: false)
     }
 
     public nonisolated static func modelRepositoryDirectory() -> URL {

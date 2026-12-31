@@ -14,6 +14,9 @@ public struct ScreenSnapshot: Codable, Sendable {
     public var usedOCR: Bool
     public var isPractice: Bool
     public var focusedIsSecure: Bool
+    /// The tab and address, when the elements come from the page in Cra itself.
+    public var pageTab: String?
+    public var pageURL: String?
 
     public init(
         timestamp: Date = Date(),
@@ -46,7 +49,7 @@ public struct ScreenSnapshot: Codable, Sendable {
     }
 
     /// Formats a full compact digest (zero pixels, ~150-450 tokens).
-    public func compactDigest(maxElements: Int = 90) -> String {
+    public func compactDigest(maxElements: Int = 170) -> String {
         var lines: [String] = []
         let cleanTitle = SecretScrubber.scrub(windowTitle)
         let titlePart = cleanTitle.isEmpty ? "" : " — \"\(cleanTitle.prefix(80))\""

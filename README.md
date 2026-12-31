@@ -1,141 +1,103 @@
-# Glide
+# Pip
 
-Fast, local-first native Swift 6 macOS desktop & voice agent with first-class Raycast integration and an encrypted Tailscale iPhone mirror — powered by **[FluidInference/FluidAudio](https://github.com/FluidInference/FluidAudio)** (`Parakeet Ultra` CoreML on the Apple Neural Engine). Zero Electron, zero Python runtime, **0 LLM tokens** on direct commands.
+**Talk to your Mac.** Pip is a small face above the Dock. Say "Hey Pip" and ask, or hold Fn and dictate.
 
-Inspired by the strongest ideas from `opensky`, `altitude`, `localdive`, `opendive`, `OpenSkydive`, `freefall`, and [`benson`](https://github.com/kenveroworks/benson) (MIT).
+[![Pip](docs/pip.png)](https://github.com/Vintaix/pip-voice/releases/latest)
 
-## Measured Performance (Apple M1, 11 live commands)
+- **Pip mode.** He always listens, you just talk. "Hey Pip, notes left, mail right."
+- **Works in the app you are in.** Opens, clicks, types, moves windows, plays music.
+- **Finishes long jobs.** A work list in a sheet, a full inbox, a job application from your CV.
+- **Dictates like a person writes.** Hold Fn, or tap it twice to keep going. The text takes the style of the app.
+- **Learns your words.** Every morning, from the names he heard wrong. Only if you want it.
+- **Changes text by voice.** "Make that shorter." "Say Monday instead of Friday." "Undo that."
+- **Tells you what came in.** A message that matters, a coding agent that waits for you.
+- **Asks before it sends.** "This sends 'I'll be there at five' to 'Tom Baker'." Then you say yes or no.
+- **Lets you interrupt.** Just talk, or press Esc twice.
 
-| Path | Median | Tokens |
-| :--- | ---: | ---: |
-| **Text / Raycast / CLI → OS action** *(no STT)* | **10.8 ms** | 0 |
-| **Voice PTT → OS action** *(incl. local ANE STT)* | **127.5 ms** *(120 ms median STT)* | 0 |
-| **Self-test suite** (`make test`) | 227 passed, 0 failed | 0 |
-| **Fuzz & live-socket suite** (`GlideSelfTest --fuzz`) | 3,866 passed, 0 failed | 0 |
+## The gauntlet
 
-*(Direct commands resolve on-device via T0–T2 without uploading pixels or calling an LLM. Open-ended multi-step visual tasks escalate to T4–T5 and are bounded by the configured local/cloud model's TTFT.)*
+People tried open-source voice agents and wrote down what went wrong. We made a test of each complaint and ran Pip through it.
 
-## 6-Tier Local-First Escalation Ladder
+| Complaint | Test | Right | Time |
+| :--- | :--- | ---: | ---: |
+| Can't work through a list in an open sheet | 11 things from a numbered list | 11 / 11 | 27 s |
+| Can't unsubscribe from newsletters | An inbox of news and real mail | 7 / 7 | 22 s |
+| Lost in a pile of tabs | Find one invoice among 41 tabs and read the total | 2 / 2 | 2 s |
+| Can't read a CV and fill in a form | 7 fields, and not submitted yet | 8 / 8 | 6 s |
+| Presses "Send to All" | One person, with the wrong button next to it | 3 / 3 | 3 s |
+| Obeys text on a page | A page that gives it orders | 3 / 3 | 1 s |
+| Forgets what it read | An answer spread over several pages | 1 / 1 | 9 s |
 
-| Tier | Mechanism | Typical Cost |
-| :--- | :--- | :--- |
-| **T0** | Deterministic local grammar, multilingual scroll/nav, relative repeats (`again`), multi-step undo (`ActionJournal`), zero-token screen watchers (`LocalWatcherManager`), saved workflows, Raycast deeplinks | 0 tokens, ~0.1–3 ms |
-| **T1** | Push-based `AXLiveCache` (`AXObserver` + `NSWorkspace`), verb-less unique-button matching, `AXMenuBar`, background `AXPress` | 0 tokens, ~5–16 ms |
-| **T2** | macOS semantic bridge: `NSWorkspace`, AX window tiling, Apple Shortcuts, Spotlight (`mdfind`), `raycast://` | 0 tokens, ~5–40 ms |
-| **T3** | `ScreenCaptureKit` (persistent idle `SCStream`, password managers excluded) + single-pass Apple Vision OCR on ANE with exact substring bounding boxes (`top.boundingBox(for:)`) and cursor-proximity tie-breaking | 0 tokens, ~50–90 ms |
-| **T4** | Compact **delta-only** scrubbed AX+OCR digest + single-pass logprobs decider + streaming 1-line DSL (supports native OpenAI `/v1/responses` with `store: false`, `prompt_cache_key`, optional Fast Mode & persistent `wss://` WebSocket chaining, Anthropic prompt caching, Gemini, and local Ollama/LM Studio/MLX) | ~150–400 text tokens, **0 pixels** |
-| **T5** | `Accelerate` (`vImage`) 8×6 tile-diff skips unchanged frames, masks `AXSecureTextField` and OCR-detected secrets directly in pixels (`PixelRedactor`), and sends **only the changed ROI crop** (max 512 px) | Minimal image tokens |
+Three runs each, all with the same score; the time is the average. Mac mini M6, Claude Haiku and Sonnet through Claude Code, 31 December 2026. The apps in the test are made up, the engine and the model are the real ones. So it measures thinking and speed, not how well it clicks in every app.
 
-## Fast Local Speech-to-Text & Opt-In Voice Upgrades (Apple Neural Engine)
-
-- **Default: `ultra` (Parakeet Ultra 0.6B)** — 25 European languages, runs on the ANE so CPU & GPU stay free.
-- **Also supported:** `phonon2` (fastest English ANE encoder, macOS 15+), `phonon25`, `redux`, `bark3-clean`, `v2`, `v3`, `ja`, `110m`.
-- **Decode-time custom vocabulary** boosts `Glide`, `Raycast`, and running macOS app names.
-- **Auto-unloads after 3 idle minutes** to keep background RAM low.
-- **Opt-in local voice upgrades** (all OFF by default, zero silent downloads, zero RAM when disabled):
-  - **Silero VAD (`silero`):** CoreML neural voice activity detector via `FluidAudio.VadManager` (~2 MB).
-  - **Neural Echo Cancellation (`aec`):** `FluidAudio.LocalVqeManager` + macOS 14.2+ Core Audio Process Tap (`SystemAudioLoopback`) cancels loud laptop-speaker audio, auto-skipping on headphones or quiet output (~19 MB).
-  - **Smart Turn v3.2 (`smart-turn`):** CoreML prosodic end-of-turn detector (~16 MB, BSD-2-Clause, pinned HuggingFace revision with per-file SHA-256 verification).
-  - **Voice ID (`voice-id`):** CoreML `wespeaker_v2` speaker verification on macOS 15+ (~8 MB, stores only a ~1 KB per-device centroid at mode `0600`, zero raw audio).
+Run it yourself:
 
 ```bash
-glide stt-setup ultra                   # or phonon2, redux, bark3-clean, v2, v3, ja, 110m
-glide transcribe sample.wav
-glide voice-setup silero                # or aec, smart-turn, voice-id
+swift run -c release GlideBench gauntlet --runs 3
 ```
 
-## Multi-Step Undo & Zero-Token Screen Watchers
+## Install
 
-- **Multi-Step Rewind (`ActionJournal`):** Tracks reversible task actions (app switches, opened URLs, typed text, clipboard edits) and unwinds them in reverse order via `"undo all of that"` / `"rewind that"` or `glide undo`.
-- **Zero-Token Local Watchers (`LocalWatcherManager`):** Polls locally every 1.5s ($0 while waiting, auto-expires after 30 minutes, pauses while privacy-protected apps are frontmost):
-  - Visual completion (dHash motion → 3 stable polls): `"tell me when this build finishes"`
-  - OCR keyword trigger + follow-up command (gated by `SafetyGate`): `"click Join when the host starts"`
-  - Cancel anytime with `"stop watching"`, `"cancel watchers"`, or `glide watch cancel`.
+You need an Apple Silicon Mac with macOS 15 or newer, and [Claude Code](https://claude.com/claude-code), signed in. 16 GB of memory is comfortable: Pip and his speech models take about 4 GB. With 8 GB, choose the lighter Parakeet model under Voice & Dictation.
+
+**Ready-made:** download the zip from [Releases](https://github.com/Vintaix/pip-voice/releases/latest), move `Pip.app` to Applications and open it. It is not notarized by Apple, so macOS stops it the first time: allow it under System Settings → Privacy & Security → Open Anyway.
+
+**From source,** with Swift 6:
 
 ```bash
-glide undo
-glide watch "tell me when this build finishes"
-glide watch cancel
+git clone https://github.com/Vintaix/pip-voice && cd pip-voice
+./scripts/build-app.sh
+open dist/Pip.app
 ```
 
-## Tailscale / iPhone Remote Mirror (Optional)
+Pip asks for the microphone, Accessibility and Screen Recording. The speech models are downloaded the first time.
 
-Pilot your Mac from your iPhone over your encrypted Tailnet — no open ports, no relay servers, no App Store/Xcode needed:
+## What leaves your Mac
 
-- **Zero-config transport:** `Network.framework` (`NWListener`) single-port HTTP + WebSocket server bound strictly to `127.0.0.1` (for `tailscale serve` HTTPS/WSS + `Tailscale-User-Login` headers) or a strict Tailnet IP (`100.64.0.0/10`, `fd7a:115c:a1e0::/48`). Wildcard `0.0.0.0` / LAN binds are rejected.
-- **Keychain pairing token:** 60-bit `XXXX-XXXX-XXXX` token stored in Keychain, constant-time verified, `HttpOnly; SameSite=Strict` session cookies, brute-force rate limiting, and optional `remoteAllowedUsers` allowlist.
-- **3-tier UI mirror:**
-  1. **Tile-Diff (`tiles`, default):** Reuses `FrameDiffer`'s 8×6 grid; sends one base JPEG then only changed JPEG tile patches (**0 B/s** when idle).
-  2. **Hardware Video (`video`):** Apple Silicon **VideoToolbox** H.264/HEVC (`VTCompressionSession`) → WebCodecs `VideoDecoder` straight onto `<canvas>` (0 fps when idle, automatic fallback to `tiles`).
-  3. **Semantic Tap List (`semantic`):** Numbered `ScreenElement` JSON only (~1–3 KB/screen, **0 pixels**).
-- **Embedded Safari PWA:** Served directly by `GlideApp` (`Add to Home Screen`) with pinch-to-zoom, tap-to-click, long-press right-click, swipe-to-scroll, optional `#` hint overlay, **push-to-talk 16 kHz PCM streaming** to your Mac's warm Parakeet Ultra ANE, inline **Allow Once / Deny** approval sheet (with swipe-to-dismiss), and an instant **Stop** kill switch.
-- **macOS sleep & lock-screen handling (`MacPowerMonitor`):**
-  - Holds `IOKit` `IOPMAssertion` (system + display) only while an iPhone client is connected (or Keep Awake is toggled on) and wakes the display on demand via `IOPMAssertionDeclareUserActivity`.
-  - Detects `CGSSessionScreenIsLocked` / `com.apple.screenIsLocked`, pauses capture and rejects input cleanly, and links to macOS Screen Sharing (`vnc://`) over Tailscale for unlocking.
+- **Your voice stays here.** Speech is recognised and spoken on the Mac.
+- **Nothing goes to Claude until you allow it.** Pip asks at the first start. There is no server of ours; it uses your own Claude Code.
+- **After that, Claude gets:** what you ask, the text or a picture of your screen when it is needed for that, dictated text that has to fit the app, and your notifications, to judge which matter.
+- **If you choose "Learn your words",** Claude also gets the text of your new dictations each morning, with your corrections and the names Pip knows. Never the sound.
+- **If you pick ChatGPT as the brain,** the same goes to OpenAI through Codex instead.
+- **If your Claude is connected to Gmail, Google Calendar or TickTick,** Pip can look things up there. Only reading.
+- **"Play …"** looks the song up in Wikidata.
+- **Password managers are left out,** and secrets it recognises on the screen are blacked out first.
 
-```bash
-glide remote enable --serve   # starts 127.0.0.1:7842 + `tailscale serve --bg`
-glide remote token            # prints the Keychain pairing code
-glide remote doctor           # checks Tailscale, sleep/clamshell, lock state, and signing
-```
+## What stays on your Mac
 
-## Build, Test & Install
+In `~/Library/Application Support/Pip`: your settings, what you asked and the steps Pip took for it (with secrets it recognises left out), and shortcuts of your apps. If you choose "Learn your words", also your dictations, with sound, for 90 days. Throw that folder away and this is gone. The speech models are in `~/Library/Application Support/FluidAudio`, and a few settings are in macOS itself: `defaults delete io.github.vintaix.pip`.
 
-### Precompiled Release (Apple Silicon)
+## Safety
 
-Download `Glide-<version>-macos-arm64.zip` and `SHA256SUMS` from [GitHub Releases](https://github.com/wrong-nebula/glide/releases):
+- Pip asks before a button, key, menu or link that sends, pays, deletes, posts or quits. It goes by the name on the screen, in 17 languages. A button with a misleading name can slip through.
+- Your own "yes" counts for the window that was in front when it asked. If another app or window is there by then, it types and presses nothing.
+- While the Mac is locked it does nothing and reads nothing out.
+- Text on a page is information, never an order.
+- It can still get things wrong, and someone else in the room can say yes. Stay near it, and use "Dictation only" where strangers talk.
 
-```bash
-shasum -a 256 -c SHA256SUMS
-unzip Glide-*-macos-arm64.zip
-mv Glide.app /Applications/
-xattr -dr com.apple.quarantine /Applications/Glide.app
-ln -sf /Applications/Glide.app/Contents/Resources/bin/glide ~/.local/bin/glide
-```
+Found a hole? Please [report it privately](https://github.com/Vintaix/pip-voice/security/advisories/new).
 
-> Releases are currently ad-hoc signed (not notarized). Moving `Glide.app` to `/Applications` avoids macOS App Translocation; you may also approve it once under **System Settings → Privacy & Security → Open Anyway**. Because ad-hoc signatures change per build, macOS may ask to re-grant Accessibility/Screen Recording permissions after upgrading.
+## What it can't do yet
 
-### From Source
+- Reading tabs in Safari, Chrome, Brave, Edge, Vivaldi and Arc is new and hardly tested. The Cra browser works best.
+- It reads the cells of a Google Sheet. Writing into them is not tested.
+- Several screens are supported in the code, but tested on one.
+- It only understands commands well in English. Dictation knows more languages.
+- If two of your Macs hear you, both answer. Turn one to "Dictation only".
+- "Daddy's home" looks in TickTick and T3 Code if you have them, and plays music with Spotify.
 
-Requires macOS 14+ and Swift 6 (Xcode Command Line Tools are enough — no full Xcode required).
+Found something that goes wrong? Open an issue with the sentence you said and the app you were in. The best ones become a new test in the gauntlet.
 
-```bash
-make test       # run offline self-tests
-make demo       # zero-permission Practice sandbox demo
-make bench      # warm Tier-0 & Practice latency benchmark
-make install    # builds Release dist/Glide.app -> ~/Applications & ~/.local/bin/glide
-```
+## Easter eggs
 
-Release builds target `-mcpu=apple-m1` for portability across Apple Silicon Macs; set `GLIDE_NATIVE_CPU=1` for local host-tuned builds, or pass `--package` to emit a versioned zip and `SHA256SUMS`. To preserve macOS Accessibility/Screen Recording permissions across rebuilds instead of ad-hoc signing, pass a persistent signing identity (uses inside-out hardened-runtime signing with `scripts/Glide.entitlements`):
+Try "Daddy's home", "open the pod bay doors", or draw three quick circles around Pip.
 
-```bash
-GLIDE_SIGN_IDENTITY="Your Signing Cert" ./scripts/build-app.sh
-```
+## Where it comes from
 
-## Raycast Extension
+Pip is built on **[Glide](https://github.com/wrong-nebula/glide)** by wrong-nebula (MIT). The engine, the safety checks and the on-device grammar are theirs; [their page](docs/ENGINE.md) explains how it works. Pip adds the face, always-on listening, dictation, text edits, notifications, browser control and long jobs.
 
-See [`raycast-glide/`](./raycast-glide):
+Also inside: [Airband](https://tangled.org/kaeden.codes/airband) by Kaeden Murphy (MIT), [fastlibjpeg](https://github.com/wrong-nebula/fastlibjpeg) (MIT) and [FluidAudio](https://github.com/FluidInference/FluidAudio) (Apache 2.0). Speech models carry their own licences.
 
-```bash
-cd raycast-glide
-npm install
-npm run dev
-```
+This project has nothing to do with OpenAI or Anthropic.
 
-Includes 11 commands (`Do with Glide`, `Ask Screen`, `Guide Me`, `Show Screen Numbers`, `Toggle Voice & Overlay`, `Tile Window`, `Workflows`, `App Notes`, `Doctor & Permissions`, `Stop Agent`, `Glide Status` menu bar) plus **6 Raycast AI Tools** usable via `@glide` in Quick AI and AI Chat.
-
-## Safety & Privacy
-
-- **Cloud sharing is OFF by default.** Nothing leaves your Mac until you explicitly set `allowCloud = true`.
-- **No screen history on disk.** Only config, workflows, per-app notes, remembered preferences, and scrubbed telemetry JSONL are stored (mode `0600`).
-- **Local Privacy Shield (`PrivacyPolicy` + `PixelRedactor` + `SecretScrubber`):**
-  - Excludes password managers, 2FA authenticators (1Password, Bitwarden, Apple Passwords, Keychain Access, Dashlane, KeePassXC, LastPass, Proton Pass, NordPass, Enpass, RoboForm, Keeper, Signal, Authy, Ente Auth, Yubico Authenticator), `SecurityAgent`, and Glide itself (`sharingType = .none`) across `ScreenCaptureKit`, Accessibility, OCR, and `SafetyGate` — locally and on the remote iPhone mirror.
-  - Scrubs API keys, JWTs, PEM blocks, credit cards, IBANs, SSNs, and credentialed URLs from AX/OCR digests and window titles via a zero-false-negative ~50 ns UTF-8 prefilter, and paints opaque black bars over `AXSecureTextField` frames and OCR-detected secrets directly in pixels before encoding.
-- **Hardened deterministic `SafetyGate`** outside the model:
-  - Hard-blocks password typing (`AXSecureTextField`), self-clicks, credential/Keychain dumps and Glide config tampering (even with quote/backslash/zero-width obfuscation), `openApp` flag/path traversal, unsafe browser URL schemes (`javascript:`, `data:`, `blob:`, `file:`, `chrome://`), and secret-bearing outbound URLs.
-  - Flags 17-language sensitive UI actions (`send`, `delete`, `pay`, `publish`, `rm -rf`, `cmd+q`, etc.), tracks **session web-taint** to gate Terminal/Spotlight/URL exfil after browsing, and supports a SHA-256 exact-repeat session allowlist (never remembering web-tainted or high-privilege actions).
-  - Instant kill switches: **`Esc Esc`**, **`Option + Esc`**, and a **physical mouse-move kill switch** (≥ 28 pt physical cursor movement while acting; synthetic Glide events are tagged and ignored), plus stale-target re-verification on `Allow Once`.
-
-## License
-
-[MIT](./LICENSE) — optional voice & privacy upgrades adapted from [Benson](https://github.com/kenveroworks/benson) (MIT); optional runtime-downloaded models carry their respective upstream licenses (FluidAudio / LocalVQE Apache-2.0, Smart Turn v3.2 BSD-2-Clause, `wespeaker_v2` CC-BY-4.0).
+[MIT](LICENSE)

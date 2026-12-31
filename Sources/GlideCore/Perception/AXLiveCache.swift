@@ -169,6 +169,7 @@ public final class AXLiveCache: @unchecked Sendable {
 
         var newObs: AXObserver?
         guard AXObserverCreate(pid, glideAXObserverCallback, &newObs) == .success, let obs = newObs else { return }
+        AccessibilityReader.askForContent(pid: pid, bundleID: nil)  // as soon as an app comes to the front
         let appEl = AXUIElementCreateApplication(pid)
         let refcon = Unmanaged.passUnretained(self).toOpaque()
         for notif in Self.watchedNotifications {

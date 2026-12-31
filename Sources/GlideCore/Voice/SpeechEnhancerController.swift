@@ -578,7 +578,7 @@ private actor SpeechEnhancerWorker {
     }
 }
 
-private final class AudioOutputRouteMonitor: @unchecked Sendable {
+final class AudioOutputRouteMonitor: @unchecked Sendable {
     private static let headphonesDataSource: UInt32 = 0x6864_706E // 'hdpn'
 
     private let lock = NSLock()

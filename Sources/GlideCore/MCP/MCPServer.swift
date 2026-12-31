@@ -1,7 +1,7 @@
 import Foundation
 
 /// Stdio JSON-RPC 2.0 MCP server so Claude Code, Codex, Cursor, Antigravity, Raycast, and Hermes
-/// can drive Glide's 7-tier engine with token-efficient AX+OCR snapshots and the same SafetyGate.
+/// can drive Pip's 7-tier engine with token-efficient AX+OCR snapshots and the same SafetyGate.
 public actor MCPServer {
     private let dispatcher: DaemonDispatcher
 
@@ -80,7 +80,7 @@ public actor MCPServer {
             // Never let an MCP caller self-bypass review mode or risky-action confirmations.
             rpcParams["autoApprove"] = .bool(false)
         case "desktop_approve":
-            return "Denied: MCP callers cannot approve pending actions. Ask the user to approve in the Glide overlay, Raycast, Remote PWA, or via `glide approve`."
+            return "Denied: MCP callers cannot approve pending actions. Ask the user to approve in the Pip overlay, Raycast, Remote PWA, or via `glide approve`."
         case "desktop_find": rpcMethod = "find"
         case "desktop_guide": rpcMethod = "guide"
         case "manage_windows": rpcMethod = "tile"
@@ -141,7 +141,7 @@ public actor MCPServer {
         ],
         [
             "name": "desktop_do",
-            "description": "Execute a natural-language desktop command or Glide DSL through the 6-tier escalation ladder and SafetyGate. Risky actions require user approval outside MCP.",
+            "description": "Execute a natural-language desktop command or Pip DSL through the 6-tier escalation ladder and SafetyGate. Risky actions require user approval outside MCP.",
             "inputSchema": [
                 "type": "object",
                 "properties": [
@@ -209,7 +209,7 @@ public actor MCPServer {
         ],
         [
             "name": "stop_agent",
-            "description": "Immediately cancel any running Glide task and clear overlays.",
+            "description": "Immediately cancel any running Pip task and clear overlays.",
             "inputSchema": ["type": "object", "properties": [:]],
         ],
     ]

@@ -7,7 +7,7 @@ import os
 /// - Optional Fast Mode (`service_tier: "fast"`)
 /// - Optional persistent WebSocket mode (`wss://api.openai.com/v1/responses`) with `previous_response_id`
 ///   chaining, `generate: false` pre-warming, and transparent fallback to REST SSE.
-/// Adapted from Benson's `OpenAIClient` (MIT) to Glide's `ModelProvider` streaming DSL protocol.
+/// Adapted from Benson's `OpenAIClient` (MIT) to Pip's `ModelProvider` streaming DSL protocol.
 public final class OpenAIResponsesProvider: ModelProvider, @unchecked Sendable {
     public let model: String
     public let apiKey: String

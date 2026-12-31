@@ -24,6 +24,18 @@ public enum MacOSBridge {
             return (false, "Refused opening protected app '\(trimmed)'.")
         }
 
+        if let path = AppFinder.path(for: trimmed), !["downloads", "desktop", "documents", "applications"].contains(AppFinder.clean(trimmed)) {
+            let name = ((path as NSString).lastPathComponent as NSString).deletingPathExtension
+            guard !PrivacyPolicy.isPrivacyProtected(appName: name, bundleID: Bundle(path: path)?.bundleIdentifier),
+                  !PrivacyPolicy.isSystemSecurityOrSelf(appName: name, bundleID: Bundle(path: path)?.bundleIdentifier) else {
+                return (false, "Refused opening protected app '\(name)'.")
+            }
+            // `open` also brings a running app to the front; activating it ourselves is not allowed from the background.
+            let res = runProcess("/usr/bin/open", args: ["-a", path])
+            if name == "Cra" { _ = CraBrowser.showMainWindow() }  // not one of its small link windows
+            return res.exitCode == 0 ? (true, "\(name) is open, sir.") : (false, "Could not open \(name).")
+        }
+
         // Handle special macOS folder aliases locally (like "downloads", "desktop", "documents").
         let folderAliases: [String: FileManager.SearchPathDirectory] = [
             "downloads": .downloadsDirectory,
@@ -68,6 +80,7 @@ public enum MacOSBridge {
     }
 
     public static func focusApp(_ name: String) -> (ok: Bool, message: String) {
+        if AppFinder.path(for: name) != nil { return openApp(name) }
         let lower = name.lowercased()
         if let running = NSWorkspace.shared.runningApplications.first(where: {
             ($0.localizedName?.lowercased() ?? "") == lower ||
@@ -77,6 +90,17 @@ public enum MacOSBridge {
             return (true, "Focused \(running.localizedName ?? name).")
         }
         return openApp(name)
+    }
+
+    /// Links that only open something inside an app. No calls or text messages.
+    static let appLinks: Set<String> = ["spotify", "music", "mailto", "notion", "maps"]
+
+    private static let otherBrowsers: Set<String> = ["com.apple.Safari", "com.google.Chrome", "org.mozilla.firefox", "com.brave.Browser", "company.thebrowser.Browser", "com.microsoft.edgemac"]
+
+    static func withScheme(_ raw: String) -> String {
+        if raw.contains("://") || raw.hasPrefix("x-apple.systempreferences:") { return raw }
+        if let scheme = raw.split(separator: ":", maxSplits: 1).first, raw.contains(":"), appLinks.contains(scheme.lowercased()) { return raw }
+        return "https://" + raw
     }
 
     public static func openURL(_ raw: String) -> (ok: Bool, message: String) {
@@ -92,17 +116,22 @@ public enum MacOSBridge {
         if blockedBare.contains(where: { lowCompact.hasPrefix($0) }) {
             return (false, "Refused disallowed URL scheme.")
         }
-        if !str.contains("://") {
-            str = "https://" + str
-        }
+        str = withScheme(str)
         guard let url = URL(string: str),
               let scheme = url.scheme?.lowercased(),
-              ["http", "https", "raycast", "x-apple.systempreferences", "shortcuts"].contains(scheme) else {
+              appLinks.contains(scheme) || ["http", "https", "raycast", "x-apple.systempreferences", "shortcuts"].contains(scheme) else {
             return (false, "Refused invalid or disallowed URL scheme: \(raw)")
         }
         if (scheme == "http" || scheme == "https") && (url.user != nil || url.password != nil || (url.host ?? "").isEmpty) {
             return (false, "Refused HTTP(S) URL with empty host or embedded credentials.")
         }
+        // He is in another browser: stay there.
+        if (scheme == "http" || scheme == "https"), let front = NSWorkspace.shared.frontmostApplication, let app = front.bundleURL, otherBrowsers.contains(front.bundleIdentifier ?? ""),
+           app.path != AppFinder.defaultApp("https://example.com") {
+            NSWorkspace.shared.open([url], withApplicationAt: app, configuration: NSWorkspace.OpenConfiguration())
+            return (true, "Opened \(str) in \(front.localizedName ?? "this browser").")
+        }
+        if (scheme == "http" || scheme == "https"), CraBrowser.isDefault, CraBrowser.openTab(url) { return (true, "Opened \(str) in a new tab.") }
         let ok = NSWorkspace.shared.open(url)
         return (ok, ok ? "Opened \(str)." : "Failed to open \(str).")
     }
@@ -149,11 +178,13 @@ public enum MacOSBridge {
         return Array(res.stdout.split(separator: "\n").prefix(limit).map(String.init))
     }
 
-    public static func runProcess(_ launchPath: String, args: [String], timeout: TimeInterval = 10) -> (exitCode: Int32, stdout: String, stderr: String) {
+    public static func runProcess(_ launchPath: String, args: [String], timeout: TimeInterval = 10, input: String? = nil, inputDelay: TimeInterval = 0, environment: [String: String]? = nil) -> (exitCode: Int32, stdout: String, stderr: String) {
         let proc = Process()
         proc.executableURL = URL(fileURLWithPath: launchPath)
         proc.arguments = args
-        proc.environment = SecretScrubber.sanitizedEnvironment()
+        proc.environment = environment ?? SecretScrubber.sanitizedEnvironment()
+        let inPipe = Pipe()
+        proc.standardInput = input == nil ? FileHandle.nullDevice : inPipe
 
         let outPipe = Pipe()
         let errPipe = Pipe()
@@ -165,6 +196,19 @@ public enum MacOSBridge {
         } catch {
             return (-1, "", error.localizedDescription)
         }
+        if let input {
+            let handle = inPipe.fileHandleForWriting
+            _ = fcntl(handle.fileDescriptor, F_SETNOSIGPIPE, 1)
+            DispatchQueue.global().asyncAfter(deadline: .now() + inputDelay) { try? handle.write(contentsOf: Data(input.utf8)); try? handle.close() }
+        }
+
+        // Read while it runs: a long answer would otherwise fill the pipe and hang both sides.
+        final class Box: @unchecked Sendable { var data = Data() }
+        let (outBox, errBox, readers) = (Box(), Box(), DispatchGroup())
+        for (pipe, box) in [(outPipe, outBox), (errPipe, errBox)] {
+            let handle = pipe.fileHandleForReading
+            DispatchQueue.global(qos: .userInitiated).async(group: readers) { box.data = handle.readDataToEndOfFile() }
+        }
 
         let deadline = Date().addingTimeInterval(timeout)
         while proc.isRunning && Date() < deadline {
@@ -175,8 +219,8 @@ public enum MacOSBridge {
             return (-2, "", "Timed out after \(Int(timeout))s")
         }
 
-        let outData = outPipe.fileHandleForReading.readDataToEndOfFile()
-        let errData = errPipe.fileHandleForReading.readDataToEndOfFile()
+        _ = readers.wait(timeout: .now() + 2)
+        let (outData, errData) = (outBox.data, errBox.data)
         return (
             proc.terminationStatus,
             String(data: outData, encoding: .utf8) ?? "",

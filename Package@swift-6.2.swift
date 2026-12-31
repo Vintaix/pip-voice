@@ -21,7 +21,7 @@ let package = Package(
     ],
     dependencies: [
         // Opt out of TTS, Diarizer, and NemoTextProcessing on Swift 6.2+ for a smaller, faster-loading binary.
-        .package(url: "https://github.com/FluidInference/FluidAudio.git", from: "0.18.7", traits: []),
+        .package(url: "https://github.com/FluidInference/FluidAudio.git", from: "0.18.7", traits: ["TTS"]),
     ],
     targets: [
         .target(
@@ -41,6 +41,7 @@ let package = Package(
                 "CFastJPEG",
                 .product(name: "FluidAudio", package: "FluidAudio"),
             ],
+            exclude: ["Voice/Airband/LICENSE", "Voice/Airband/README.md"],
             linkerSettings: [
                 .linkedFramework("ApplicationServices"),
                 .linkedFramework("AppKit"),

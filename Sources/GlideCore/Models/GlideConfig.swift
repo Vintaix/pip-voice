@@ -42,6 +42,18 @@ public struct GlideConfig: Codable, Sendable {
     public var jpegQuality: Double
     public var actMinConfidence: Double
     public var speakReplies: Bool
+    /// Dictated text gets the style of the app it lands in.
+    public var dictationMatchesApp: Bool = true
+    /// The speech model for dictation. Commands for Pip use `sttModel`.
+    public var dictationModel: DictationModel = .cohere
+    /// How he writes himself, for dictated e-mails and chat messages.
+    public var dictationVoice = ""
+    /// Keep dictations on this Mac and learn his words from them at night, see `DictationLearner`.
+    public var dictationLearns = false
+    /// How Pip calls the user: "sir", "ma'am", a name, or nothing.
+    public var calls = "sir"
+    /// Names to spell right, see `DictationWords`.
+    public var dictationWords: [String] = DictationWords.standard
     public var sttEngine: String
     public var sttModel: String
     public var voiceLanguage: String
@@ -89,14 +101,14 @@ public struct GlideConfig: Codable, Sendable {
         GlideConfig(
             provider: recommendedDefaultProvider(),
             deciderProvider: nil,
-            delegationMode: .review,
+            delegationMode: .drive,  // sending, paying and deleting always ask first, see SafetyGate
             allowCloud: false,
-            maxTokensPerTask: 12_000,
-            maxStepsPerTask: 15,
-            maxImageWidth: 1024,
+            maxTokensPerTask: 300_000,
+            maxStepsPerTask: 40,
+            maxImageWidth: 1568,
             jpegQuality: 0.68,
             actMinConfidence: 0.72,
-            speakReplies: false,
+            speakReplies: true,
             sttEngine: "fluidaudio",
             sttModel: "ultra",
             voiceLanguage: Locale.current.identifier,
@@ -106,8 +118,8 @@ public struct GlideConfig: Codable, Sendable {
             ttsRate: 1.0,
             voiceMode: .agent,
             dictationStyle: .clean,
-            addressCheck: true,
-            earlyStart: true,
+            addressCheck: false,
+            earlyStart: false,
             memoryEnabled: true,
             preferExactLabels: true,
             enableSpeculativePrep: false,
@@ -139,6 +151,8 @@ public struct GlideConfig: Codable, Sendable {
     }
 
     public static func recommendedDefaultProvider() -> String {
+        // Nothing goes to Claude before the user allows it, see `allowCloud`.
+        if WarmClaude.executable() != nil { return "claude-cli:haiku" }
         if AppleIntelligenceProvider.isAvailable {
             return "apple:foundation"
         }
@@ -248,6 +262,12 @@ public struct GlideConfig: Codable, Sendable {
         self.jpegQuality = (try? c.decode(Double.self, forKey: .jpegQuality)) ?? d.jpegQuality
         self.actMinConfidence = (try? c.decode(Double.self, forKey: .actMinConfidence)) ?? d.actMinConfidence
         self.speakReplies = (try? c.decode(Bool.self, forKey: .speakReplies)) ?? d.speakReplies
+        self.dictationMatchesApp = (try? c.decode(Bool.self, forKey: .dictationMatchesApp)) ?? true
+        self.dictationModel = (try? c.decode(DictationModel.self, forKey: .dictationModel)) ?? .cohere
+        self.dictationVoice = (try? c.decode(String.self, forKey: .dictationVoice)) ?? ""
+        self.calls = (try? c.decode(String.self, forKey: .calls)) ?? "sir"
+        self.dictationLearns = (try? c.decode(Bool.self, forKey: .dictationLearns)) ?? false
+        self.dictationWords = (try? c.decode([String].self, forKey: .dictationWords)) ?? DictationWords.standard
         self.sttEngine = (try? c.decode(String.self, forKey: .sttEngine)) ?? d.sttEngine
         self.sttModel = (try? c.decode(String.self, forKey: .sttModel)) ?? d.sttModel
         self.voiceLanguage = (try? c.decode(String.self, forKey: .voiceLanguage)) ?? d.voiceLanguage

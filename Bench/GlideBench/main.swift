@@ -33,6 +33,16 @@ struct GlideBench {
             let models = modelStr.split(separator: ",").map { String($0).trimmingCharacters(in: .whitespaces) }
             let res = await runSTTBench(manifestPath: manifest, modelNames: models)
             printJSON(["stt": res], pretty: pretty)
+        case "gauntlet":
+            let out = await Gauntlet.run(provider: stringFlag(args, "--provider") ?? "claude-cli:haiku", runs: max(1, intFlag(args, "--runs") ?? 1),
+                                         only: Set((stringFlag(args, "--only") ?? "").split(separator: ",").map(String.init)),
+                                         steps: intFlag(args, "--steps"), tokens: intFlag(args, "--tokens"), trace: args.contains("--trace"))
+            for name in Gauntlet.scenes.map(\.name) {
+                let mine = out.filter { $0.scene == name }
+                guard !mine.isEmpty else { continue }
+                let times = mine.map(\.seconds).sorted()
+                print("\(name): \(mine.map(\.good).reduce(0, +))/\(mine.map(\.of).reduce(0, +)) right, all right in \(mine.count { $0.good == $0.of })/\(mine.count) runs, \(String(format: "%.1f", times[times.count / 2])) s, asked \(mine.map(\.asked).max() ?? 0)x")
+            }
         case "all":
             let jpeg = runJPEGBench(iters: iters)
             let tiles = runTileBench(config: TileDiffEncoder.Config(), corpusDir: corpusPath, compareLegacy: true, iters: 5)
@@ -45,7 +55,7 @@ struct GlideBench {
             ], pretty: pretty)
         default:
             fputs("""
-            Usage: GlideBench <jpeg|tiles|router|stt|all> [options]
+            Usage: GlideBench <gauntlet|jpeg|tiles|router|stt|all> [options]
               --iters N          Timed iterations (default: 30 for jpeg, 5 for tiles, 20 for router)
               --config PATH      TileDiffEncoder.Config JSON file (for `tiles`)
               --corpus PATH      Directory of PNG sequence folders (`tiles`) or JSON file (`router`)

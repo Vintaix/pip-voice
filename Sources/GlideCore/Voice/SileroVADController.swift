@@ -10,7 +10,7 @@ import os
 /// - Explicit `downloadAndLoad()` downloads ~2 MB CoreML weights on demand.
 /// - Exposes lock-free `OSAllocatedUnfairLock` speech state (`isReadyForAudioTap`, `latestSnapshot`)
 ///   so CoreAudio's real-time input tap never blocks or touches `@MainActor`.
-/// - Falls back seamlessly to Glide's RMS threshold whenever disabled or uncached.
+/// - Falls back seamlessly to Pip's RMS threshold whenever disabled or uncached.
 /// Adapted from Benson's `SileroVADController` (MIT).
 public final class SileroVADController: @unchecked Sendable {
     public static let shared = SileroVADController()

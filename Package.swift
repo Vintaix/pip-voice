@@ -40,6 +40,7 @@ let package = Package(
                 "CFastJPEG",
                 .product(name: "FluidAudio", package: "FluidAudio"),
             ],
+            exclude: ["Voice/Airband/LICENSE", "Voice/Airband/README.md"],
             linkerSettings: [
                 .linkedFramework("ApplicationServices"),
                 .linkedFramework("AppKit"),

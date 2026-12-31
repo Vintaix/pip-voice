@@ -312,7 +312,7 @@ public final class ScreenStreamCache: NSObject, SCStreamOutput, @unchecked Senda
 }
 
 /// Captures the active display via persistent `ScreenStreamCache` (<1 ms warm) or one-shot `ScreenCaptureKit`,
-/// excluding password managers and Glide's own overlay directly at the OS WindowServer compositor level.
+/// excluding password managers and Pip's own overlay directly at the OS WindowServer compositor level.
 public enum ScreenCapturer {
     public enum CaptureError: Error, LocalizedError {
         case noDisplay
@@ -328,12 +328,12 @@ public enum ScreenCapturer {
         }
     }
 
-    public static func captureActiveDisplay(excludedBundleIDs: [String]) async throws -> CapturedFrame {
+    public static func captureActiveDisplay(excludedBundleIDs: [String], showing window: ScreenRect? = nil) async throws -> CapturedFrame {
         guard CGPreflightScreenCaptureAccess() else {
             throw CaptureError.permissionDenied
         }
         // Fast path: check persistent SCStream cache BEFORE calling SCShareableContent (~10-30 ms IPC).
-        let fastDisplayID = activeDisplayIDUnderCursor()
+        let fastDisplayID = window.flatMap(displayID(showing:)) ?? activeDisplayIDUnderCursor()
         if let cached = ScreenStreamCache.shared.latestFrame(for: fastDisplayID, maxAge: 0.5) {
             return cached
         }
@@ -442,6 +442,14 @@ public enum ScreenCapturer {
             throw CaptureError.encodingFailed
         }
         return data as Data
+    }
+
+    /// With several screens: the one this window is on, wherever the pointer is.
+    private static func displayID(showing window: ScreenRect) -> CGDirectDisplayID? {
+        var ids = [CGDirectDisplayID](repeating: 0, count: 16), count: UInt32 = 0
+        guard CGGetActiveDisplayList(16, &ids, &count) == .success, count > 1 else { return nil }
+        let frames = ids.prefix(Int(count)).map { id in let b = CGDisplayBounds(id); return ScreenRect(x: b.minX, y: b.minY, width: b.width, height: b.height) }
+        return Surroundings.screen(showing: window, of: frames).map { ids[$0] }
     }
 
     /// Returns the display ID under the current mouse cursor without `SCShareableContent` or `MainActor` hops.

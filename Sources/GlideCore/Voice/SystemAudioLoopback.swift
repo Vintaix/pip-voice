@@ -308,7 +308,7 @@ public final class SystemAudioLoopback: @unchecked Sendable {
         if lifecycleLock.withLock({ running }) { return true }
 
         let tapDesc = CATapDescription(stereoGlobalTapButExcludeProcesses: [])
-        tapDesc.name = "Glide System Audio Loopback"
+        tapDesc.name = "Pip System Audio Loopback"
         tapDesc.uuid = UUID()
         tapDesc.isPrivate = true
         tapDesc.muteBehavior = .unmuted
@@ -350,7 +350,7 @@ public final class SystemAudioLoopback: @unchecked Sendable {
 
         let tapUID = tapDesc.uuid.uuidString
         let tapOnlyDict: [String: Any] = [
-            kAudioAggregateDeviceNameKey: "Glide Loopback Aggregate",
+            kAudioAggregateDeviceNameKey: "Pip Loopback Aggregate",
             kAudioAggregateDeviceUIDKey: "dev.glide.loopback.\(UUID().uuidString)",
             kAudioAggregateDeviceIsPrivateKey: true,
             kAudioAggregateDeviceIsStackedKey: false,

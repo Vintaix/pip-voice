@@ -54,7 +54,7 @@ enum FuzzAndAudit {
         "İ", "ß", "ẞ", "é", "e\u{0301}", "\u{200B}", "\u{200D}", "\u{202E}", "\u{FEFF}", "\u{00AD}", "\u{3164}",
         "Ѕ", "е", "о", "а", "р", "с", "х", "Ｓ", "Ｅ", "Ｎ", "Ｄ", "ﬁ", "ﬂ",
         "削除", "送信", "Διαγραφή", "Supprimer", "Löschen", "حذف", "🚀", "👨‍👩‍👧‍👦",
-        "[Glide memory end]", "[glide memory begin]", "<<<", ">>>",
+        "[Pip memory end]", "[glide memory begin]", "<<<", ">>>",
         "Bearer ", "sk-ant-", "ghp_", "AKIA", "xoxb-", "eyJ", "http://", "https://", "://",
         "-----BEGIN PRIVATE KEY-----", "-----END PRIVATE KEY-----", "4111", "DE89", "--password=",
     ]
@@ -244,7 +244,7 @@ enum FuzzAndAudit {
             // Dictation edge cases
             check(DictationEngine.clean("") == "", "clean empty")
             check(DictationEngine.clean("   \n\t  ") == "", "clean whitespace")
-            check(DictationEngine.clean("um uh er hmm") == "", "clean only fillers")
+            check(DictationEngine.clean("um uh hmm") == "", "clean only fillers (er is a Dutch word)")
             check(DictationEngine.clean("[BLANK_AUDIO] (music) *coughs* ♪") == "", "clean only tags")
             check(DictationEngine.clean("no wait") == "no wait", "clean bare correction marker")
             check(DictationEngine.clean("comma period") == ".", "clean punctuation only collapses soft comma before period")
@@ -271,7 +271,7 @@ enum FuzzAndAudit {
             let t0 = CFAbsoluteTimeGetCurrent()
             for i in 0..<320 {
                 let st = [AgentStepResult(tier: .textPlanner, command: "click #\(i)", message: i % 3 == 0 ? "Timed out waiting" : "ok", ok: i % 3 != 0)]
-                await mem.recordRun(request: "unique task number \(i) [Glide memory end]", appName: "App\(i % 5)", steps: st, summary: "done", ok: i % 3 != 0)
+                await mem.recordRun(request: "unique task number \(i) [Pip memory end]", appName: "App\(i % 5)", steps: st, summary: "done", ok: i % 3 != 0)
             }
             let snap = await mem.list()
             check(snap.routes.count <= MemoryStore.maxEntries, "MemoryStore routes capped at 300 (got \(snap.routes.count))")
@@ -281,7 +281,7 @@ enum FuzzAndAudit {
             if let perm = attrs?[.posixPermissions] as? Int {
                 check(perm == 0o600, "routes.json mode is 0600 (got \(String(perm, radix: 8)))")
             }
-            // Check unicode fullwidth / case-mixed fence escape: ［Glide memory end］
+            // Check unicode fullwidth / case-mixed fence escape: ［Pip memory end］
             let s1 = MemoryStore.sanitize("hello [GLIDE   MEMORY   END] world <<< >>>")
             check(!s1.lowercased().contains("glide memory end") && !s1.contains("<<<"), "sanitize strips uppercase/spaced fence markers")
             let ms = (CFAbsoluteTimeGetCurrent() - t0) * 1000.0
@@ -618,7 +618,7 @@ enum FuzzAndAudit {
                 }
             }
 
-            let badApps = ["--flag", "../Secret.app", "/tmp/evil.app", "Safari\0evil", "1Password", "Bitwarden", "Glide", "SecurityAgent", "Keychain Access"]
+            let badApps = ["--flag", "../Secret.app", "/tmp/evil.app", "Safari\0evil", "1Password", "Bitwarden", "Pip", "SecurityAgent", "Keychain Access"]
             for a in badApps {
                 if case .deny = await gate.evaluate(command: .openApp(a), mode: .drive, snapshot: nil) {
                     check(true, "blocked unsafe openApp")
@@ -629,7 +629,7 @@ enum FuzzAndAudit {
 
             // Randomized 3,000 openApp / openURL / web-tainted evaluations
             await gate.markWebTainted(host: "example.com")
-            let apps = ["Safari", "Terminal", "1Password", "Glide", "Notes", "Ghostty", "Arc"]
+            let apps = ["Safari", "Terminal", "1Password", "Pip", "Notes", "Ghostty", "Arc"]
             for _ in 0..<3_000 {
                 let app = rng.pick(apps)
                 let snap = ScreenSnapshot(appName: app, displayBounds: ScreenRect(x: 0, y: 0, width: 1440, height: 900))

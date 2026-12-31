@@ -8,8 +8,8 @@ import Foundation
 /// 1. Background `AXPress` / `AXSetValue` / `AXShowMenu` (zero cursor hijack) whenever possible.
 /// 2. `CGEvent` (mouse, drag, scroll, keyboard, hold) with guaranteed modifier release in `defer`.
 public enum InputExecutor {
-    /// Magic user-data tag applied to every synthetic CGEvent posted by Glide so `GlobalInputMonitor`'s
-    /// physical mouse-move kill switch ignores Glide's own cursor moves and clicks.
+    /// Magic user-data tag applied to every synthetic CGEvent posted by Pip so `GlobalInputMonitor`'s
+    /// physical mouse-move kill switch ignores Pip's own cursor moves and clicks.
     public static let syntheticEventTag: Int64 = 0x474C_4944_4553_594E
 
     public struct Result: Sendable {
@@ -34,14 +34,23 @@ public enum InputExecutor {
         }
 
         let preferBackground = (mode == .background)
-        let pid = snapshot?.pid ?? 0
+        // In front is what counts, unless we work in the background: an app may have been opened since the snapshot.
+        let front = NSWorkspace.shared.frontmostApplication?.processIdentifier
+        let pid = preferBackground ? (snapshot?.pid ?? 0) : (front ?? snapshot?.pid ?? 0)
 
         switch command {
         case .clickIndex(let idx, let clicks):
             guard let el = snapshot?.element(atIndex: idx) else {
                 return finish(false, "Control #\(idx) not found in snapshot.", false)
             }
-            if clicks == 1 && pid > 0, (preferBackground || el.source == .accessibility) {
+            if el.source == .page {
+                let r = CraPage.click(el, clicks: clicks)
+                return finish(r.ok, r.message, true)
+            }
+            CraPage.leave()
+            // Web-based apps report success for a press on plain text or a row without doing anything: really click those.
+            let pressable = ["AXButton", "AXCheckBox", "AXRadioButton", "AXPopUpButton", "AXMenuItem", "AXMenuButton", "AXTab", "AXSwitch"].contains(el.role)
+            if clicks == 1 && pid > 0, preferBackground || (el.source == .accessibility && pressable) {
                 if let ax = AccessibilityReader.elementAtPoint(pid: pid, x: el.frame.midX, y: el.frame.midY),
                    AccessibilityReader.press(ax) {
                     return finish(true, "Pressed \"\(el.label)\" (#\(idx)) in background.", true)
@@ -102,10 +111,19 @@ public enum InputExecutor {
                     return finish(false, "Blocked typing into a password/secure field.", false)
                 }
             }
+            if let ok = CraPage.type(text) { return finish(ok, ok ? "Typed \(text.count) characters on the page." : "Typing on the page failed.", true) }
+            if !preferBackground, pid > 0, let role = await focusedRoleForTyping(pid: pid) {
+                return finish(false, "Nothing typed: the keyboard is on \(role), not in a text field. Click the field first.", false)
+            }
             let ok = postUnicodeText(text)
             return finish(ok, ok ? "Typed \(text.count) characters." : "Typing failed.", false)
 
+        case .press(let chord) where chord.hasPrefix("media-") || chord.hasPrefix("volume-"):
+            let ok = pressMediaKey(chord)
+            return finish(ok, ok ? "Done, sir." : "Unknown key '\(chord)'.", true)
+
         case .press(let chord):
+            if let ok = CraPage.press(chord) { return finish(ok, ok ? "Pressed \(chord)." : "Pressing \(chord) on the page failed.", true) }
             let ok = await postChord(chord, pid: preferBackground && pid > 0 ? pid : nil)
             return finish(ok, ok ? "Pressed \(chord)." : "Unknown key chord '\(chord)'.", preferBackground && pid > 0)
 
@@ -135,6 +153,10 @@ public enum InputExecutor {
             ev.post(tap: .cghidEventTap)
             return finish(true, "Scrolled \(direction.rawValue) (\(amount)).", false)
 
+        case .openApp(let name) where name.hasPrefix("x-apple.systempreferences:") || name.hasPrefix("https://"):
+            let r = MacOSBridge.openURL(name)
+            return finish(r.ok, r.message, true)
+
         case .openApp(let name):
             let r = MacOSBridge.openApp(name)
             return finish(r.ok, r.message, true)
@@ -156,7 +178,7 @@ public enum InputExecutor {
             return finish(ok, ok ? "Selected menu '\(path.joined(separator: " > "))'." : "Menu click failed.", true)
 
         case .tile(let app, let layout):
-            let r = WindowManager.tile(appName: app, layout: layout)
+            let r = await WindowManager.arrange(appName: app, layout: layout)
             return finish(r.ok, r.message, true)
 
         case .shortcut(let name, let input):
@@ -167,6 +189,39 @@ public enum InputExecutor {
             let r = MacOSBridge.openRaycast(deeplink)
             return finish(r.ok, r.message, true)
 
+        case .tab(let name):
+            let r = Tabs.show(name)
+            return finish(r.ok, r.message, true)
+
+        case .hideApp(let name):
+            guard let path = AppFinder.path(for: name), let app = NSWorkspace.shared.runningApplications.first(where: { $0.bundleURL?.path == path }) else { return finish(false, "\(name) is not open.", true) }
+            // What hide() returns says nothing: it also says no when it works.
+            _ = await MainActor.run { app.hide() }
+            var ok = false
+            for _ in 0 ..< 12 where !ok {
+                try? await Task.sleep(for: .milliseconds(80))
+                ok = app.isHidden
+            }
+            return finish(ok, ok ? "\(app.localizedName ?? name) is out of sight. Nothing in it was closed." : "\(name) stayed where it was.", true)
+
+        case .video(let what):
+            guard let wish = BrowserWish.Video(rawValue: what), let r = CraPage.video(wish) else { return finish(false, "There is no video in the open tabs.", true) }
+            return finish(r.ok, r.ok ? "The video \(["play": "plays", "pause": "is paused", "full": "is in full screen", "small": "is small again"][what] ?? "is ready")." : "The video did not listen.", true)
+
+        case .sound(let name):
+            let result = MacSpeaker.shared.choose(name)
+            return finish(result.ok, result.message, true)
+
+        case .edit:
+            return finish(false, "Text is changed by the engine.", false)
+
+        case .play(let kind, let query):
+            let r = await SpotifyPlayer.play(kind: kind, query: query)
+            return finish(r.ok, r.message, true)
+
+        case .read, .note:
+            return finish(true, "Kept.", true)
+
         case .wait(let secs):
             try? await Task.sleep(for: .seconds(secs))
             return finish(true, "Waited \(String(format: "%.2f", secs))s.", true)
@@ -174,6 +229,66 @@ public enum InputExecutor {
         case .showNumbers, .hideNumbers, .guide, .say, .needVision, .ask, .done:
             return finish(true, command.dslLine, true)
         }
+    }
+
+    /// Text with several lines goes in by pasting: typed line ends would send a chat message or start new list items.
+    /// The clipboard gets its old contents back.
+    @MainActor
+    public static func paste(_ text: String) async -> Bool {
+        let board = NSPasteboard.general
+        let old = (board.pasteboardItems ?? []).map { item in
+            item.types.reduce(into: [NSPasteboard.PasteboardType: Data]()) { $0[$1] = item.data(forType: $1) }
+        }
+        let item = NSPasteboardItem()
+        item.setString(text, forType: .string)
+        item.setString("", forType: NSPasteboard.PasteboardType("org.nspasteboard.TransientType"))  // clipboard managers skip it
+        board.clearContents()
+        board.writeObjects([item])
+        let mine = board.changeCount
+        let ok = await postChord("cmd+v", pid: nil)
+        try? await Task.sleep(for: .milliseconds(600))
+        if board.changeCount == mine {
+            board.clearContents()
+            board.writeObjects(old.map { saved in
+                let item = NSPasteboardItem()
+                for (type, data) in saved { item.setData(data, forType: type) }
+                return item
+            })
+        }
+        return ok
+    }
+
+    /// Letters outside a text field work as shortcuts, so typing there can do anything. Waits up to a second for a field
+    /// to get the keyboard. Returns the role that has it when that is surely not a text field.
+    private static func focusedRoleForTyping(pid: Int32) async -> String? {
+        let notText: Set<String> = ["AXButton", "AXWindow", "AXWebArea", "AXImage", "AXStaticText", "AXLink", "AXRow", "AXOutline", "AXList",
+                                    "AXTable", "AXScrollArea", "AXCheckBox", "AXRadioButton", "AXPopUpButton", "AXMenuButton", "AXHeading"]
+        var role: String?
+        for _ in 0..<10 {
+            let app = AXUIElementCreateApplication(pid)
+            let focused = AccessibilityReader.copyElement(app, attr: kAXFocusedUIElementAttribute as CFString)
+            role = focused.flatMap { AccessibilityReader.copyString($0, attr: kAXRoleAttribute as CFString) }
+            if let role, !notText.contains(role) { return nil }
+            try? await Task.sleep(for: .milliseconds(100))
+        }
+        return role
+    }
+
+    /// The play, skip and volume keys of a keyboard. They work with whatever app is playing.
+    private static func pressMediaKey(_ name: String) -> Bool {
+        if name.hasPrefix("volume-"), let level = Int(name.dropFirst(7)) {
+            return MacOSBridge.runProcess("/usr/bin/osascript", args: ["-e", "set volume output volume \(max(0, min(100, level)))"]).exitCode == 0
+        }
+        if name == "media-play" || name == "media-pause", let done = SpotifyPlayer.set(playing: name == "media-play") { return done }
+        let keys = ["media-playpause": 16, "media-play": 16, "media-pause": 16, "media-next": 17, "media-previous": 18,
+                    "volume-up": 0, "volume-down": 1, "volume-mute": 7]
+        guard let key = keys[name] else { return false }
+        for state in [0xA, 0xB] {  // down, up
+            NSEvent.otherEvent(with: .systemDefined, location: .zero, modifierFlags: NSEvent.ModifierFlags(rawValue: UInt(state << 8)),
+                               timestamp: 0, windowNumber: 0, context: nil, subtype: 8, data1: (key << 16) | (state << 8), data2: -1)?
+                .cgEvent?.post(tap: .cghidEventTap)
+        }
+        return true
     }
 
     // MARK: - CGEvent helpers
@@ -187,6 +302,8 @@ public enum InputExecutor {
         ev.post(tap: .cghidEventTap)
         return true
     }
+
+    static func realClick(x: Double, y: Double, clicks: Int) -> Bool { postClick(x: x, y: y, clicks: clicks, button: "left") }
 
     private static func postClick(x: Double, y: Double, clicks: Int, button: String) -> Bool {
         let pt = CGPoint(x: x, y: y)
@@ -250,6 +367,9 @@ public enum InputExecutor {
             }
             down.setIntegerValueField(.eventSourceUserData, value: syntheticEventTag)
             up.setIntegerValueField(.eventSourceUserData, value: syntheticEventTag)
+            // A key he holds at that moment must not turn the text into shortcuts.
+            down.flags = []
+            up.flags = []
             down.keyboardSetUnicodeString(stringLength: slice.count, unicodeString: &slice)
             up.keyboardSetUnicodeString(stringLength: slice.count, unicodeString: &slice)
             down.post(tap: .cghidEventTap)
@@ -315,6 +435,12 @@ public enum InputExecutor {
             }
         }
         return keyCodeMap[lower]
+    }
+
+    /// The digit printed on the key that gives this character without shift: é is on the 2 of an AZERTY keyboard.
+    static func digit(on char: Character) async -> String? {
+        guard let code = await KeyboardLayoutResolver.shared.keyCode(for: char) else { return nil }
+        return keyCodeMap.first { $0.value == code && $0.key.first!.isNumber && $0.key.count == 1 }?.key
     }
 
     private static let keyCodeMap: [String: CGKeyCode] = [
