@@ -11,6 +11,9 @@ public enum DictationModel: String, Codable, Sendable, CaseIterable {
     /// Parakeet, the model that also listens for Pip.
     case parakeet
 
+    /// The big one needs 4 GB, too much next to everything else on a Mac with 16.
+    public static func fitting(memory: UInt64 = ProcessInfo.processInfo.physicalMemory) -> DictationModel { memory < 20 << 30 ? .parakeet : .cohere }
+
     public var title: String {
         switch self {
         case .cohere: return "Cohere Transcribe 2 (most accurate)"
@@ -57,9 +60,15 @@ public actor DictationSTT {
             loading?.task.cancel()
             loaded = nil
             loading = (which, Task {
-                try await ModelHub.download(checkpoint.repo, to: Self.folder, variant: "base")
+                let name = which.rawValue
+                SpeechLoad.shared.begin(name)
+                var done = false
+                defer { SpeechLoad.shared.end(name, failed: !done) }
+                try await ModelHub.download(checkpoint.repo, to: Self.folder, variant: "base") { SpeechLoad.shared.move(name, to: $0.fractionCompleted) }
                 let dir = Self.folder.appendingPathComponent(checkpoint.repo.folderName)
-                return try await CoherePipeline.loadModels(encoderDir: dir, decoderDir: dir, vocabDir: dir, model: checkpoint.model, wordTimestamps: false)
+                let models = try await CoherePipeline.loadModels(encoderDir: dir, decoderDir: dir, vocabDir: dir, model: checkpoint.model, wordTimestamps: false)
+                done = true
+                return models
             })
         }
         guard let job = loading else { return }
@@ -106,6 +115,7 @@ public actor DictationSTT {
             return STTResult(text: "", engine: "none", model: which.rawValue, latencyMs: 0)
         }
         guard which != .parakeet else { return try await FluidAudioSTT.shared.transcribe(samples16k: samples) }
+        if loaded?.which != which, SpeechLoad.shared.isSlow() { throw SpeechStillLoading() }
         try await ensureLoaded(which)
         guard let models = loaded?.models else { throw CancellationError() }
         let begin = CFAbsoluteTimeGetCurrent()

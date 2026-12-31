@@ -38,7 +38,7 @@ swift run -c release GlideBench gauntlet --runs 3
 
 ## Install
 
-You need an Apple Silicon Mac with macOS 15 or newer, and [Claude Code](https://claude.com/claude-code), signed in. 16 GB of memory is comfortable: Pip and his speech models take about 4 GB. With 8 GB, choose the lighter Parakeet model under Voice & Dictation.
+You need an Apple Silicon Mac with macOS 15 or newer, and [Claude Code](https://claude.com/claude-code), signed in. With 16 GB of memory or less, Pip picks a light speech model; with more, the most accurate one, which takes 4 GB. You can change it under Voice & Dictation.
 
 **Ready-made:** download the zip from [Releases](https://github.com/Vintaix/pip-voice/releases/latest), move `Pip.app` to Applications and open it. It is not notarized by Apple, so macOS stops it the first time: allow it under System Settings → Privacy & Security → Open Anyway.
 
@@ -50,7 +50,7 @@ git clone https://github.com/Vintaix/pip-voice && cd pip-voice
 open dist/Pip.app
 ```
 
-Pip asks for the microphone, Accessibility and Screen Recording. The speech models are downloaded the first time.
+A small window walks you through the rest: what Pip may send to Claude, when it listens, four switches in macOS (Microphone, Accessibility, Input Monitoring, Screen Recording) and the download of the speech model. Open it again with Set Up Pip… in the menu.
 
 ## What leaves your Mac
 

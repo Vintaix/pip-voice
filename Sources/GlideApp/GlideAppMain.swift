@@ -27,6 +27,7 @@ final class GlideAppDelegate: NSObject, NSApplicationDelegate {
     private var pipMenu: NSMenu?
     private var pipItems: [NSMenuItem] = []
     private var askedPermissions = false
+    private let welcome = WelcomeWindow()
     private var talkItem: NSMenuItem?
 
     static func main() {
@@ -94,54 +95,61 @@ final class GlideAppDelegate: NSObject, NSApplicationDelegate {
         overlay.onTogglePip = { [weak self] in self?.togglePip() }
         buildMenuBar()
         Task {
-            await firstRun()
-            setPip(PipMode.saved)
+            let cfg = await store.loadConfig()
+            // Nothing listens before the questions are answered.
+            if cfg.allowCloud || UserDefaults.standard.bool(forKey: "askedFirst") {
+                setPip(PipMode.saved)
+            } else {
+                showWelcome(WelcomeStep.allCases)
+            }
             studyDaily()
         }
     }
 
-    /// Once: what may leave this Mac, and whether the microphone stays open. Nothing listens before that.
-    private func firstRun() async {
-        var cfg = await store.loadConfig()
-        guard !cfg.allowCloud, !UserDefaults.standard.bool(forKey: "askedFirst") else { return }
-        NSApp.activate()
-        let mind = NSAlert()
-        let found = WarmClaude.executable() != nil
-        mind.messageText = "May Pip use Claude?"
-        mind.informativeText = "Speech becomes text on this Mac. What you ask or dictate, the text or picture of your screen it needs for that, and your notifications go to Claude, through your own Claude Code. If Claude is connected to your mail, calendar or tasks, Pip can look things up there."
-            + (found ? "" : "\n\nClaude Code is not on this Mac yet. Install it, sign in, and choose Allow.")
-        mind.addButton(withTitle: "Allow")
-        mind.addButton(withTitle: "Not Now")
-        if !found { mind.addButton(withTitle: "Get Claude Code") }
-        var answer = mind.runModal()
-        while answer == .alertThirdButtonReturn {
-            if let page = URL(string: "https://claude.com/claude-code") { NSWorkspace.shared.open(page) }
-            answer = mind.runModal()
+    private func showWelcome(_ steps: [WelcomeStep]) {
+        let model = WelcomeModel(steps: steps, mode: PipMode.saved)
+        model.onAnswer = { [weak self] step, yes in await self?.answered(step, yes) }
+        model.onGranted = { [weak self] in self?.permissionsChanged() }
+        model.onRetry = { [weak self] in self?.setPip(PipMode.saved) }
+        overlay.onHeard = { [weak model] in model?.heard($0) }
+        overlay.onLevels = { [weak model] in model?.heard($0) }
+        welcome.onClose = { [weak self] in
+            self?.overlay.onHeard = nil
+            self?.overlay.onLevels = nil
+            self?.askFolders()
         }
-        cfg.allowCloud = answer == .alertFirstButtonReturn
-        if cfg.allowCloud, !cfg.provider.contains("-cli:") { cfg.provider = "claude-cli:haiku" }
+        welcome.show(model)
+    }
+
+    /// What may leave this Mac, whether the microphone stays open, and what is kept.
+    private func answered(_ step: WelcomeStep, _ yes: Bool) async {
+        var cfg = await store.loadConfig()
+        switch step {
+        case .claude:
+            cfg.allowCloud = yes
+            if yes, !cfg.provider.contains("-cli:") { cfg.provider = "claude-cli:haiku" }
+            if !UserDefaults.standard.bool(forKey: "askedFirst") { cfg.dictationModel = .fitting() }
+            if !yes { WarmClaude.stopAll() }
+        case .ears: PipMode.saved = yes ? .pip : .dictation
+        case .words: cfg.dictationLearns = yes
+        case .permissions, .tryOut: return
+        }
         try? await store.saveConfig(cfg)
         cloudItem?.state = cfg.allowCloud ? .on : .off
         overlay.brain = cfg.provider
         buildBrainMenu()
-
-        let ears = NSAlert()
-        ears.messageText = "Pip mode?"
-        ears.informativeText = "Pip always listens and you just talk: \u{201C}Hey Pip, open my mail.\u{201D} Otherwise the microphone is only open while you hold Fn."
-        ears.addButton(withTitle: "Pip Mode")
-        ears.addButton(withTitle: "Only With Fn")
-        PipMode.saved = ears.runModal() == .alertFirstButtonReturn ? .pip : .dictation
-
-        let words = NSAlert()
-        words.messageText = "Learn your words?"
-        words.informativeText = "Pip keeps your dictations, sound too, on this Mac for 90 days. Every morning Claude reads the text and Pip learns the names it heard wrong. The sound never leaves this Mac."
-        words.addButton(withTitle: "Learn")
-        words.addButton(withTitle: "Not Now")
-        cfg = await store.loadConfig()
-        cfg.dictationLearns = words.runModal() == .alertFirstButtonReturn
-        try? await store.saveConfig(cfg)
-        UserDefaults.standard.set(true, forKey: "askedFirst")
+        if step == .words { UserDefaults.standard.set(true, forKey: "askedFirst") }
+        // The first time nothing listens before the last question.
+        if step != .claude, UserDefaults.standard.bool(forKey: "askedFirst") { setPip(PipMode.saved) }
     }
+
+    private func permissionsChanged() {
+        let now = PermissionManager.check()
+        VoiceLog.write("permissions: microphone \(now.microphone), accessibility \(now.accessibility), keys \(now.inputMonitoring), screen \(now.screenRecording)")
+        if PipMode.saved != .off { inputMonitor.start() }
+    }
+
+    @objc private func setUpAgain() { showWelcome(WelcomeStep.allCases) }
 
     /// Old dictations go, and once a day, while nobody is at the Mac, he learns from the new ones.
     private func studyDaily() {
@@ -319,6 +327,7 @@ final class GlideAppDelegate: NSObject, NSApplicationDelegate {
         remoteItem.submenu = remoteMenu
         menu.addItem(remoteItem)
 
+        menu.addItem(withTitle: "Set Up Pip\u{2026}", action: #selector(setUpAgain), keyEquivalent: "")
         menu.addItem(withTitle: "Start at Login", action: #selector(toggleLoginItem), keyEquivalent: "")
         menu.addItem(.separator())
         menu.addItem(withTitle: "Quit Pip", action: #selector(quit), keyEquivalent: "q")
@@ -353,40 +362,13 @@ final class GlideAppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    /// Asks macOS for what is missing, and says out loud what still has to be done.
+    /// Shows the switches that are still off. Once per start: he may have his reasons.
     private func askPermissions() {
         guard !askedPermissions else { return }
         askedPermissions = true
-        Task {
-            let microphone = await AVCaptureDevice.requestAccess(for: .audio)
-            var now = PermissionManager.check()
-            VoiceLog.write("permissions: microphone \(microphone), accessibility \(now.accessibility), keys \(now.inputMonitoring), screen \(now.screenRecording)")
-            askFolders()
-            var missing: [(name: String, key: String)] = []
-            if !microphone { missing.append(("Microphone", "microphone")) }
-            if !now.accessibility { missing.append(("Accessibility", "accessibility")) }
-            if !now.inputMonitoring { missing.append(("Input Monitoring", "inputMonitoring")) }
-            if !now.screenRecording { missing.append(("Screen Recording", "screenRecording")) }
-            guard !missing.isEmpty else { return }
-            await overlay.say("Sir, I still need your permission for \(missing.map(\.name).formatted(.list(type: .and))). Please switch on Pip in System Settings.")
-            for item in missing {
-                switch item.key {
-                case "accessibility": _ = PermissionManager.check(promptAccessibility: true)
-                case "inputMonitoring": PermissionManager.requestInputMonitoring()
-                case "screenRecording": PermissionManager.requestScreenRecording()
-                default:
-                    if let link = PermissionManager.settingsURLs[item.key], let url = URL(string: link) { NSWorkspace.shared.open(url) }
-                }
-            }
-            // Asking is what puts Pip in each list, so ask for everything at once and then wait.
-            for _ in 0..<300 {
-                try? await Task.sleep(for: .seconds(2))
-                now = PermissionManager.check()
-                if now.accessibility && now.inputMonitoring && now.screenRecording { break }
-            }
-            if PipMode.saved != .off { inputMonitor.start() }
-            VoiceLog.write("permissions: microphone \(now.microphone), accessibility \(now.accessibility), keys \(now.inputMonitoring), screen \(now.screenRecording)")
-        }
+        permissionsChanged()
+        guard !welcome.isOpen else { return }
+        if WelcomePermission.granted().count < WelcomePermission.allCases.count { showWelcome(WelcomeStep.setUp) } else { askFolders() }
     }
 
     @objc private func choosePip(_ sender: NSMenuItem) {

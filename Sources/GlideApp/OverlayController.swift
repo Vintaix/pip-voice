@@ -112,6 +112,9 @@ final class OverlayController: OverlaySink, DaemonUIHandler {
         refresh()
     }
     private var askedAt = Date.distantPast
+    /// For the welcome window: what he said and how loud.
+    var onHeard: ((String) -> Void)?
+    var onLevels: (([Float]) -> Void)?
 
     // MARK: - Listening
 
@@ -149,6 +152,7 @@ final class OverlayController: OverlaySink, DaemonUIHandler {
                 keepWarm()
                 learnShortcuts()
                 keepListening()
+                keeper?.invalidate()
                 keeper = Timer.scheduledTimer(withTimeInterval: 1.5, repeats: true) { _ in
                     MainActor.assumeIsolated { self.keepListening() }
                 }
@@ -227,6 +231,13 @@ final class OverlayController: OverlaySink, DaemonUIHandler {
         let which = dictationModel
         Task {
             let begin = Date()
+            // From the disk this takes a few seconds. Longer means a download.
+            let slow = Task {
+                try await Task.sleep(for: .seconds(15))
+                VoiceLog.write("dictation model \(which.rawValue) is still loading or downloading")
+                tell("Getting the speech model. Only this once.")
+            }
+            defer { slow.cancel() }
             do {
                 try await DictationSTT.shared.ensureLoaded(which)
                 VoiceLog.write("dictation model \(which.rawValue) ready in \(Int(Date().timeIntervalSince(begin) * 1000)) ms")
@@ -300,6 +311,7 @@ final class OverlayController: OverlaySink, DaemonUIHandler {
         guard AVCaptureDevice.authorizationStatus(for: .audio) == .authorized else {
             return blob.note("Allow Pip to use the microphone in System Settings")
         }
+        guard !SpeechLoad.shared.isSlow() else { return blob.note("Still getting the speech model") }
         holding = true
         hearing = false
         closing?.cancel()
@@ -639,6 +651,7 @@ final class OverlayController: OverlaySink, DaemonUIHandler {
         speaker.onWave = { [weak self] levels in self?.blob.heard(levels, own: true) }
         listener.onFinal = { [weak self] text, dictated in
             guard let self else { return }
+            self.onHeard?(text)
             if dictated {
                 self.dictated(text, sound: self.listener.lastSound)
             } else if self.mode == .pip {
@@ -669,6 +682,7 @@ final class OverlayController: OverlaySink, DaemonUIHandler {
                 VoiceLog.write("dictation: first sound \(Int(Date().timeIntervalSince(pressed) * 1000)) ms after the key")
             }
             self.blob.heard(levels)
+            self.onLevels?(levels)
         }
         speaker.onSpeaking = { [weak self] talking in
             guard let self else { return }

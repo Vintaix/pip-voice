@@ -70,7 +70,7 @@ public actor FluidAudioSTT {
 
     private var manager: AsrManager?
     private var loadedModel: FluidSTTModel?
-    private var isLoading = false
+    private var loading: (model: FluidSTTModel, task: Task<Void, Error>)?
     private var lastUsed: Date = .distantPast
     private var unloadTask: Task<Void, Never>?
     /// Pip off unloads at once. While Pip is on the model stays ready: reloading takes seconds.
@@ -89,31 +89,36 @@ public actor FluidAudioSTT {
             await applyVocabulary(manager: mgr, extra: extraVocab)  // learns the name of an app added since
             return
         }
-        guard !isLoading else {
-            // Wait briefly if another caller is already warming the model.
-            for _ in 0..<120 {
-                try? await Task.sleep(for: .milliseconds(250))
-                if manager != nil && loadedModel == model { return }
-                if !isLoading { break }
-            }
-            return
+        // Everyone who needs the same model waits for the same load. The first time that is a download of minutes.
+        while let busy = loading, busy.model != model {
+            _ = try? await busy.task.value
+            if loading?.task == busy.task { loading = nil }
         }
-        isLoading = true
-        defer { isLoading = false }
+        if manager == nil || loadedModel != model {
+            let job = loading?.task ?? Task { try await self.load(model) }
+            loading = (model, job)
+            defer { if loading?.task == job { loading = nil } }
+            try await job.value
+        }
+        if let mgr = manager { await applyVocabulary(manager: mgr, extra: extraVocab) }
+    }
 
+    private func load(_ model: FluidSTTModel) async throws {
         if let old = manager {
             await old.cleanup()
             manager = nil
         }
-
-        let models = try await AsrModels.downloadAndLoad(version: model.asrVersion)
+        let name = model.rawValue
+        SpeechLoad.shared.begin(name)
+        var done = false
+        defer { SpeechLoad.shared.end(name, failed: !done) }
+        let models = try await AsrModels.downloadAndLoad(version: model.asrVersion) { SpeechLoad.shared.move(name, to: $0.fractionCompleted) }
         let mgr = AsrManager(config: .default)
         try await mgr.loadModels(models)
         knownWords = []
-        await applyVocabulary(manager: mgr, extra: extraVocab)
-
         self.manager = mgr
         self.loadedModel = model
+        done = true
         touch()
     }
 
@@ -159,6 +164,7 @@ public actor FluidAudioSTT {
         if samples16k.isEmpty || Self.rms(of: samples16k) < Self.silenceRMSThreshold {
             return STTResult(text: "", engine: "fluidaudio-ane", model: model.rawValue, latencyMs: 0)
         }
+        if manager == nil, SpeechLoad.shared.isSlow() { throw SpeechStillLoading() }
         try await ensureLoaded(model: model, extraVocab: extraVocab)
         guard let mgr = manager else {
             throw NSError(domain: "GlideSTT", code: 1, userInfo: [NSLocalizedDescriptionKey: "FluidAudio model not loaded."])
