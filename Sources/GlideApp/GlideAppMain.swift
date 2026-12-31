@@ -223,6 +223,14 @@ final class GlideAppDelegate: NSObject, NSApplicationDelegate {
         talkItem = talk
         overlay.onTalkingChanged = { [weak self] on in self?.talkItem?.state = on ? .on : .off }
         Task { talk.state = await store.loadConfig().speakReplies ? .on : .off }
+        let byName = NSMenuItem(title: "Only After \u{201C}Hey Pip\u{201D}", action: #selector(toggleByName(_:)), keyEquivalent: "")
+        byName.state = overlay.onlyByName ? .on : .off
+        menu.addItem(byName)
+        let myVoice = NSMenuItem(title: "Only My Voice", action: #selector(toggleMyVoice(_:)), keyEquivalent: "")
+        myVoice.state = overlay.onlyMyVoice ? .on : .off
+        menu.addItem(myVoice)
+        overlay.onMyVoiceChanged = { [weak myVoice] on in myVoice?.state = on ? .on : .off }
+        if overlay.onlyMyVoice { SpeakerVerifierController.shared.setEnabled(true) }
         let cloud = NSMenuItem(title: "May Use Claude", action: #selector(toggleCloud), keyEquivalent: "")
         menu.addItem(cloud)
         cloudItem = cloud
@@ -442,6 +450,18 @@ final class GlideAppDelegate: NSObject, NSApplicationDelegate {
     @objc private func toggleMacSpeaker(_ sender: NSMenuItem) {
         MacSpeaker.shared.chosen.toggle()
         sender.state = MacSpeaker.shared.chosen ? .on : .off
+    }
+
+    @objc private func toggleByName(_ sender: NSMenuItem) {
+        overlay.onlyByName.toggle()
+        sender.state = overlay.onlyByName ? .on : .off
+    }
+
+    /// The tick comes when he knows the voice, which may take three sentences.
+    @objc private func toggleMyVoice(_ sender: NSMenuItem) {
+        let on = sender.state == .off
+        sender.state = on ? .mixed : .off
+        Task { await overlay.setOnlyMyVoice(on) }
     }
 
     @objc private func toggleTalking() {

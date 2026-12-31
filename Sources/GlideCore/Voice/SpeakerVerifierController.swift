@@ -213,7 +213,7 @@ public final class SpeakerVerifierController {
             let modelURL = Self.cachedModelURL()
             if Self.isModelCachedOnDisk() {
                 if await self.worker.load(from: modelURL) {
-                    self.stateLock.withLock { $0.isModelLoaded = self.isEnabled }
+                    self.stateLock.withLock { $0.isModelLoaded = $0.enabled }  // not `isEnabled`: that takes the same lock
                     if !self.isEnabled { await self.worker.unload() }
                     self.statusNote = ""
                     progress?("Speaker model ready.")
@@ -374,6 +374,31 @@ public final class SpeakerVerifierController {
 
     public func adaptFromVerifiedUtterance(float16k: [Float], deviceID: String = "default") async {
         await adaptFromVerifiedUtterance(pcm16k: Self.floatToInt16(float16k), deviceID: deviceID)
+    }
+
+    /// Is this the voice it learned, on whichever microphone? Nil when that cannot be judged.
+    public func isOwner(_ sound: [Float]) async -> Bool? {
+        let speech = OwnVoice.speech(in: sound), known = store.profiles.values.map(\.centroid)
+        guard !speech.isEmpty, !known.isEmpty, let voice = await embedding(float16k: speech) else { return nil }
+        let score = OwnVoice.best(voice, of: known), seconds = Double(speech.count) / Double(Self.sampleRate)
+        VoiceLog.write(String(format: "voice check: %.2f of %.2f needed, %.1f s", score, OwnVoice.limit(seconds: seconds), seconds))
+        return score >= OwnVoice.limit(seconds: seconds)
+    }
+
+    /// Learns from what he says while holding the key: that is always him. A new microphone gets its own profile.
+    public func learnMore(_ sound: [Float], deviceID: String) async {
+        guard isEnabled, isEnrolled, OwnVoice.isLongEnoughToLearn(sound) else { return }
+        let speech = OwnVoice.speech(in: sound), key = Self.normalizedDeviceID(deviceID)
+        if store.profiles[key] != nil { return await adaptFromVerifiedUtterance(float16k: speech, deviceID: deviceID) }
+        guard let voice = await embedding(float16k: speech) else { return }
+        store.profiles[key] = DeviceProfile(centroid: voice, sampleCount: 1, updatedAt: Date())
+        _ = persistStore()
+    }
+
+    /// What this voice sounds like, as 256 numbers. Nil when the model is not there.
+    public func embedding(float16k: [Float]) async -> [Float]? {
+        guard #available(macOS 15.0, *), await ensureModelLoadedIfInstalled() else { return nil }
+        return await worker.extractEmbedding(pcm16k: Self.floatToInt16(float16k))
     }
 
     @available(macOS 15.0, *)

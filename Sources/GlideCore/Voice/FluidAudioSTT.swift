@@ -132,6 +132,14 @@ public actor FluidAudioSTT {
         return sqrt(sum / Float(samples.count))
     }
 
+    /// A recording as the models want it: 16 kHz, one channel.
+    public static func samples(of url: URL) -> [Float]? {
+        guard let file = try? AVAudioFile(forReading: url), file.length > 0, file.processingFormat.sampleRate == 16_000,
+              let buffer = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: AVAudioFrameCount(file.length)),
+              (try? file.read(into: buffer)) != nil, let data = buffer.floatChannelData?[0] else { return nil }
+        return Array(UnsafeBufferPointer(start: data, count: Int(buffer.frameLength)))
+    }
+
     private static func fileIsSilent(_ url: URL) -> Bool {
         guard let file = try? AVAudioFile(forReading: url), file.length > 0 else { return false }
         let frames = AVAudioFrameCount(min(file.length, 16_000 * 30))

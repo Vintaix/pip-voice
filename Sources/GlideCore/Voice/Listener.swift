@@ -13,7 +13,7 @@ public final class Listener {
     public var onVoice: (() -> Void)?
     /// A sound that turned out to hold no words.
     public var onNothing: (() -> Void)?
-    /// The sound of what `onFinal` is delivering, during that call.
+    /// The sound of what `onFinal` or `onPause` is delivering, during that call.
     public private(set) var lastSound: [Float] = []
     /// The dictation key was released and its text, if any, was delivered.
     public var onDictationEnd: (() -> Void)?
@@ -194,7 +194,10 @@ public final class Listener {
         switch event {
         case .voice: onVoice?()
         case .started: onSpeechStart?()
-        case .pause(let text): onPause?(text)
+        case .pause(let text, let sound):
+            lastSound = sound
+            onPause?(text)
+            lastSound = []
         case .nothing: onNothing?()
         case .sentence(let text, let sound):
             lastSound = sound
@@ -223,7 +226,7 @@ public actor SpeechCutter {
     public enum Event: Sendable, Equatable {
         case voice
         case started
-        case pause(String?)
+        case pause(String?, sound: [Float] = [])
         case nothing
         case sentence(String, sound: [Float] = [])
         case dictation(String, sound: [Float] = [])
@@ -402,7 +405,7 @@ public actor SpeechCutter {
             }
             early = text
             blocksToWait = Self.patience(text: text, finished: await SmartTurnController.shared.predictEndOfTurn(pcm16k: sound))
-            if !text.isEmpty { return [.pause(text)] }
+            if !text.isEmpty { return [.pause(text, sound: sound)] }
         }
         guard quietBlocks >= blocksToWait || sound.count >= Self.maxOpen else { return [] }
         let length = sound.count, echo = own != nil && !begun, all = sound

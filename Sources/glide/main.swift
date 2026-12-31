@@ -201,6 +201,7 @@ struct GlideCLI {
                     }
                     for event in await cutter.take(.sound(part)) {
                         if case .sentence(let text, _) = event { print(String(format: "%6.2f s  ", Double(i) / 16_000), "sentence:", text) }
+                        else if case .pause(let text, _) = event { print(String(format: "%6.2f s  ", Double(i) / 16_000), "pause:", text ?? "goes on") }
                         else { print(String(format: "%6.2f s  ", Double(i) / 16_000), event) }
                         if event == .started, talking {  // he falls silent at once
                             talking = false

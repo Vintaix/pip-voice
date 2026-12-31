@@ -940,6 +940,18 @@ struct GlideSelfTest {
         expect(DictationModel.fitting(memory: 16 << 30) == .parakeet, "a Mac with 16 GB gets the light model")
         expect(DictationModel.fitting(memory: 32 << 30) == .cohere, "a Mac with 32 GB gets the most accurate model")
 
+        for said in ["Hey Pip, open my mail.", "Pip.", "Can you do that, Pip?", "Hey pep.", "Okay, Pipit, stop that", "hey Jarvis"] { expect(CalledByName.isNamed(said), "called: \(said)") }
+        for said in ["Give him a pep talk", "The pipe is broken", "Hey Peter, open the door", "Shall we open a bottle?"] { expect(!CalledByName.isNamed(said), "not called: \(said)") }
+        expect(CalledByName.tidy("Hey Pep, open my mail") == "Hey Pip, open my mail", "his name is written right")
+
+        let quiet = [Float](repeating: 0.0005, count: 16_000)
+        let half = OwnVoice.speech(in: quiet + tone.prefix(8_000) + quiet).count
+        expect(half >= 8_000 && half <= 10_000, "the quiet around a sentence does not count as speech: \(half)")
+        expect(OwnVoice.speech(in: quiet.map { _ in 0 }).isEmpty, "silence is no speech")
+        expect(!OwnVoice.isLongEnoughToLearn(quiet + tone.prefix(8_000) + quiet), "too short to learn a voice from")
+        expect(OwnVoice.limit(seconds: 2) > OwnVoice.limit(seconds: 0.7) && OwnVoice.limit(seconds: 0.7) > OwnVoice.limit(seconds: 0.3), "a short word asks less")
+        expect(OwnVoice.best([1, 0], of: [[0, 1], [1, 0]]) > 0.9 && OwnVoice.best([1, 0], of: []) < 0, "any learned microphone will do")
+
         let load = SpeechLoad()
         expect(load.fraction == nil && !load.failed, "nothing is loading at first")
         load.begin("a")

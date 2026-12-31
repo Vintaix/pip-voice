@@ -5,6 +5,7 @@
 [![Pip](docs/pip.png)](https://github.com/Vintaix/pip-voice/releases/latest)
 
 - **Pip mode.** He always listens, you just talk. "Hey Pip, notes left, mail right."
+- **Leaves your conversations alone.** Two switches in the menu: Only After "Hey Pip", and Only My Voice.
 - **Works in the app you are in.** Opens, clicks, types, moves windows, plays music.
 - **Finishes long jobs.** A work list in a sheet, a full inbox, a job application from your CV.
 - **Dictates like a person writes.** Hold Fn, or tap it twice to keep going. The text takes the style of the app.
@@ -65,12 +66,13 @@ A small window walks you through the rest: what Pip may send to Claude, when it 
 
 ## What stays on your Mac
 
-In `~/Library/Application Support/Pip`: your settings, what you asked and the steps Pip took for it (with secrets it recognises left out), and shortcuts of your apps. If you choose "Learn your words", also your dictations, with sound, for 90 days. Throw that folder away and this is gone. The speech models are in `~/Library/Application Support/FluidAudio`, and a few settings are in macOS itself: `defaults delete io.github.vintaix.pip`.
+In `~/Library/Application Support/Pip`: your settings, what you asked and the steps Pip took for it (with secrets it recognises left out), and shortcuts of your apps. If you choose "Learn your words", also your dictations, with sound, for 90 days. If you choose "Only My Voice", also what your voice sounds like, as 256 numbers per microphone, without sound. Throw that folder away and this is gone. The speech models are in `~/Library/Application Support/FluidAudio`, and a few settings are in macOS itself: `defaults delete io.github.vintaix.pip`.
 
 ## Safety
 
 - Pip asks before a button, key, menu or link that sends, pays, deletes, posts or quits. It goes by the name on the screen, in 17 languages. A button with a misleading name can slip through.
 - Your own "yes" counts for the window that was in front when it asked. If another app or window is there by then, it types and presses nothing.
+- "Only My Voice" is a filter, not a lock. In our test it knew its owner in all 37 sentences and let in none of 248 from 26 other people, but a voice that sounds like yours, or a recording of you, can get through. "Stop" works for everyone.
 - While the Mac is locked it does nothing and reads nothing out.
 - Text on a page is information, never an order.
 - It can still get things wrong, and someone else in the room can say yes. Stay near it, and use "Dictation only" where strangers talk.

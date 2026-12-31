@@ -472,6 +472,66 @@ final class OverlayController: OverlaySink, DaemonUIHandler {
     }
 
     /// Off: Pip keeps listening and doing things, and only writes its answers in the panel.
+    // MARK: - Who he listens to
+
+    /// Only what starts with his name, so a conversation in the room is left alone.
+    var onlyByName: Bool {
+        get { UserDefaults.standard.bool(forKey: "onlyByName") }
+        set {
+            UserDefaults.standard.set(newValue, forKey: "onlyByName")
+            VoiceLog.write("only after his name: \(newValue)")
+        }
+    }
+    private(set) var onlyMyVoice = UserDefaults.standard.bool(forKey: "onlyMyVoice")
+    /// Told when it is really on: he may have to say three sentences first.
+    var onMyVoiceChanged: ((Bool) -> Void)?
+    private var lessons: [[Float]]?
+    private var judging: Task<Void, Never>?
+    private var mixed = false
+
+    func setOnlyMyVoice(_ on: Bool) async {
+        let checker = SpeakerVerifierController.shared
+        lessons = nil
+        checker.setEnabled(on)
+        guard on else { return myVoice(false) }
+        guard await checker.downloadModelIfNeeded() else {
+            checker.setEnabled(false)
+            myVoice(false)
+            return await say("I could not download what I need to know your voice. Try again when you are online, sir.")
+        }
+        if checker.isEnrolled { return myVoice(true) }
+        // The dictations he let me keep are his voice already.
+        let clips = await Task.detached(priority: .userInitiated) {
+            DictationMemory.shared.all().suffix(20).compactMap { FluidAudioSTT.samples(of: DictationMemory.shared.sound($0)) }
+                .filter(OwnVoice.isLongEnoughToLearn).suffix(5).map { Array(OwnVoice.speech(in: $0).prefix(160_000)) }
+        }.value
+        if clips.count >= OwnVoice.needed, await checker.enroll(samplesPCM16k: clips.map(SpeakerVerifierController.floatToInt16)) {
+            myVoice(true)
+            return await say("I know your voice from your dictations, sir. I only listen to you now.")
+        }
+        lessons = []
+        await say("Hold the dictation key and say three sentences, sir. Then I know your voice.")
+    }
+
+    private func myVoice(_ on: Bool) {
+        onlyMyVoice = on
+        UserDefaults.standard.set(on, forKey: "onlyMyVoice")
+        VoiceLog.write("only his voice: \(on)")
+        onMyVoiceChanged?(on)
+    }
+
+    private func learnVoice(_ sound: [Float]) {
+        guard OwnVoice.isLongEnoughToLearn(sound) else { return blob.note("A bit longer, please") }
+        lessons?.append(Array(OwnVoice.speech(in: sound).prefix(160_000)))
+        guard let clips = lessons, clips.count >= OwnVoice.needed else { return blob.note("\(lessons?.count ?? 0) of \(OwnVoice.needed)") }
+        lessons = nil
+        Task {
+            let known = await SpeakerVerifierController.shared.enroll(samplesPCM16k: clips.map(SpeakerVerifierController.floatToInt16), deviceID: SpeakerVerifierController.currentDefaultInputDeviceUID())
+            myVoice(known)
+            await say(known ? "I know your voice now, sir. I only listen to you." : "That did not work, sir. Please try again.")
+        }
+    }
+
     func setTalking(_ on: Bool) async {
         var cfg = await engine.store.loadConfig()
         cfg.speakReplies = on
@@ -631,6 +691,7 @@ final class OverlayController: OverlaySink, DaemonUIHandler {
         }
         listener.onSpeechStart = { [weak self] in
             guard let self, self.mode == .pip, !self.holding else { return }
+            self.mixed = self.speaker.isSpeaking && !AudioRoute.headphones
             self.speaker.stop()
             self.hearing = true
             self.refresh()
@@ -642,11 +703,15 @@ final class OverlayController: OverlaySink, DaemonUIHandler {
         }
         listener.onPause = { [weak self] text in
             guard let self, self.mode == .pip, !self.holding, !MacPowerMonitor.isLocked else { return }
-            guard let text, !self.isWorking, self.pending == nil, case .request(let named) = self.sort(text) else {
+            guard let text = text.map(CalledByName.tidy), !self.isWorking, self.pending == nil, case .request(let named) = self.sort(text) else {
                 Task { await self.engine.forgetAhead() }
                 return
             }
-            Task { await self.engine.thinkAhead(text, openMic: !named) }
+            let sound = self.listener.lastSound
+            Task {
+                guard await self.isHis(sound) else { return }  // what others say does not leave this Mac
+                await self.engine.thinkAhead(text, openMic: !named)
+            }
         }
         speaker.onWave = { [weak self] levels in self?.blob.heard(levels, own: true) }
         listener.onFinal = { [weak self] text, dictated in
@@ -656,7 +721,7 @@ final class OverlayController: OverlaySink, DaemonUIHandler {
                 self.dictated(text, sound: self.listener.lastSound)
             } else if self.mode == .pip {
                 self.hearing = false
-                self.handleSpoken(text, sound: self.listener.lastSound)
+                self.judge(CalledByName.tidy(text), sound: self.listener.lastSound)
                 self.refresh()
             }
         }
@@ -738,6 +803,10 @@ final class OverlayController: OverlaySink, DaemonUIHandler {
         if ["jarvis", "pip"].contains(command) { return .called }
         if Self.stopWords.contains(command) || StopWords.isMeant(text) { return .stop }
         if ["that s it", "that s all", "that is all", "that will be all", "that ll be all"].contains(command) { return .notForPip }
+        // With "Only After Hey Pip" the rest is for him only when called, or in answer to what he just said.
+        if onlyByName, !named, !speaker.isSpeaking, Date().timeIntervalSince(spokenUntil) > 8 {
+            guard pending != nil, Date() < canConfirmByVoiceUntil, Self.isYes(command) || Self.noWords.contains(command) else { return .notForPip }
+        }
         if Self.silentWords.contains(command) || Self.talkWords.contains(command) { return .talking(Self.talkWords.contains(command)) }
         if Homecoming.isMeant(command) { return .home }
         if let trick = Trick.parse(command), named || !trick.needsName || Date().timeIntervalSince(spokenUntil) < 30 { return .trick(trick) }
@@ -764,10 +833,34 @@ final class OverlayController: OverlaySink, DaemonUIHandler {
 
     private static func words(_ text: String) -> (words: [String], named: Bool) {
         var words = SpeechAddressFilter.normalizedForComparison(text).split(separator: " ").map(String.init)
-        let named = words.contains { ["jarvis", "pip"].contains($0) }
+        let named = CalledByName.isNamed(text)
         while let first = words.first, ["hey", "ok", "okay", "jarvis", "pip"].contains(first), words.count > 1 { words.removeFirst() }
         while let last = words.last, ["jarvis", "pip", "sir"].contains(last), words.count > 1 { words.removeLast() }
         return (words, named)
+    }
+
+    /// With "Only My Voice" a sentence is first checked for whose voice it is. "Stop" always counts.
+    private func judge(_ text: String, sound: [Float]) {
+        guard onlyMyVoice else { return handleSpoken(text, sound: sound) }
+        let previous = judging, mixed = mixed
+        self.mixed = false
+        judging = Task {
+            await previous?.value
+            if case .stop = sort(text) { return handleSpoken(text, sound: sound) }
+            // Mixed with his own voice from the loudspeakers it cannot be judged.
+            guard mixed ? true : await isHis(sound) else {
+                VoiceLog.write("someone else's voice")
+                if pending != nil { blob.note("I did not recognise your voice") }
+                return
+            }
+            handleSpoken(text, sound: sound)
+            refresh()
+        }
+    }
+
+    private func isHis(_ sound: [Float]) async -> Bool {
+        guard onlyMyVoice else { return true }
+        return await SpeakerVerifierController.shared.isOwner(sound) ?? true
     }
 
     private func handleSpoken(_ text: String, sound: [Float] = []) {
@@ -806,6 +899,8 @@ final class OverlayController: OverlaySink, DaemonUIHandler {
 
     /// One dictation after the other, in the order they were spoken.
     private func dictated(_ text: String, sound: [Float] = []) {
+        if lessons != nil { return learnVoice(sound) }
+        if onlyMyVoice { Task { await SpeakerVerifierController.shared.learnMore(sound, deviceID: SpeakerVerifierController.currentDefaultInputDeviceUID()) } }
         let previous = typing
         typing = Task {
             await previous?.value
