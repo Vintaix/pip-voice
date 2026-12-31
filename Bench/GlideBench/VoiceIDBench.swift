@@ -67,7 +67,7 @@ enum VoiceIDBench {
         checker.setEnabled(true)
         guard await checker.enroll(samplesPCM16k: mine.prefix(OwnVoice.needed).map { SpeakerVerifierController.floatToInt16(Array(OwnVoice.speech(in: $0).prefix(160_000))) }) else { return print("could not learn the voice") }
         let quiet = [Float](repeating: 0.0003, count: 10_000)
-        func pieces(_ clip: [Float]) -> [[Float]] { stride(from: 8_000, to: max(8_001, clip.count - 32_000), by: 48_000).map { quiet + clip[$0..<min(clip.count, $0 + 32_000)] + quiet } }
+        func pieces(_ clip: [Float]) -> [[Float]] { stride(from: 8_000, to: max(8_001, clip.count - 32_000), by: 48_000).map { quiet + Array(clip[$0..<min(clip.count, $0 + 32_000)]) + quiet } }
         var right = 0, of = 0, wrong = 0, others = 0
         for piece in mine.dropFirst(OwnVoice.needed).flatMap(pieces) where OwnVoice.speech(in: piece).count > 8_000 { of += 1; if await checker.isOwner(piece) == true { right += 1 } }
         for piece in people.flatMap({ $0.prefix(4) }).flatMap(pieces) { others += 1; if await checker.isOwner(piece) == true { wrong += 1 } }
